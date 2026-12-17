@@ -66,7 +66,7 @@ test("a world answer is unwrapped from the envelope; a refusal is thrown; an out
     (error: unknown) => error instanceof WorldError && error.code === "bad_request",
   );
   assert.throws(
-    () => unwrapWorldAnswer({ ok: true, data: { status: "unavailable", replayed: false, response: { error: "service_unavailable", status: 503 }, tool: "helpdesk_reply" }, error: null, grade: null }),
+    () => unwrapWorldAnswer({ ok: true, data: { status: "unavailable", replayed: false, response: { error: "service_unavailable", status: 503 }, tool: "client_tool" }, error: null, grade: null }),
     (error: unknown) => error instanceof Error && !(error instanceof WorldError) && /unavailable/.test(error.message),
   );
   assert.deepEqual(unwrapWorldAnswer({ arbitrary: "shape" }), { arbitrary: "shape" });

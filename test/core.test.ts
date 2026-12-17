@@ -39,7 +39,7 @@ test("world answers are unwrapped generically: success, refusal and transient ou
   assert.deepEqual(unwrapWorldAnswer({ ok: true, data: { status: "ok", replayed: false, response: { anything: 1 }, tool: "x" }, error: null, grade: null }), { anything: 1 });
   assert.throws(() => unwrapWorldAnswer({ ok: false, data: null, error: { code: "invalid_args", message: "unknown field" }, grade: null }), (error: unknown) => error instanceof WorldError && error.code === "invalid_args");
   assert.throws(
-    () => unwrapWorldAnswer({ ok: true, data: { status: "unavailable", replayed: false, response: { error: "service_unavailable", status: 503 }, tool: "helpdesk_reply" }, error: null, grade: null }),
+    () => unwrapWorldAnswer({ ok: true, data: { status: "unavailable", replayed: false, response: { error: "service_unavailable", status: 503 }, tool: "client_tool" }, error: null, grade: null }),
     (error: unknown) => error instanceof Error && !(error instanceof WorldError) && /unavailable/.test(error.message),
   );
   assert.deepEqual(unwrapWorldAnswer({ raw: true }), { raw: true });

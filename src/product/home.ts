@@ -38,12 +38,26 @@ export interface Issue {
 
 export class ProductHome {
   readonly dir: string;
+  readonly gitConfig: string;
 
   constructor(
     private readonly paths: HarnessPaths,
     readonly productId: string,
   ) {
     this.dir = join(paths.products, productId);
+    this.gitConfig = join(paths.root, "xdg", "git", "config");
+  }
+
+  /**
+   * Git refuses a repository whose files belong to another user (the builder
+   * container runs as uid 10001), even for root. A run-scoped XDG config
+   * marks every directory safe and carries the harness commit identity.
+   */
+  private async prepareGitConfig(): Promise<void> {
+    await writeTextAtomic(
+      this.gitConfig,
+      `[safe]\n\tdirectory = *\n[user]\n\tname = TRP Harness\n\temail = harness@trp-sdk.invalid\n[init]\n\tdefaultBranch = main\n`,
+    );
   }
 
   async exists(): Promise<boolean> {
@@ -64,6 +78,7 @@ export class ProductHome {
     const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as { name?: string };
     pkg.name = `${this.productId}-app`;
     await writeTextAtomic(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+    await this.prepareGitConfig();
     await this.git("init", "-q");
     await this.git("symbolic-ref", "HEAD", "refs/heads/main");
     return this.commitAll("Scaffold the product from the app kit", {
@@ -165,7 +180,11 @@ export class ProductHome {
   }
 
   async git(...args: string[]): Promise<string> {
-    return runOk("git", [...HARNESS_GIT_IDENTITY, ...args], { cwd: this.dir });
+    await this.prepareGitConfig();
+    return runOk("git", [...HARNESS_GIT_IDENTITY, ...args], {
+      cwd: this.dir,
+      env: { ...process.env, XDG_CONFIG_HOME: join(this.paths.root, "xdg") },
+    });
   }
 }
 

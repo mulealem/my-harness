@@ -19,7 +19,7 @@ export async function buildRelease(input: { home: ProductHome; version: string; 
   await mkdir(dir, { recursive: true });
   const tarPath = `${dir}.tar`;
   try {
-    await runOk("git", ["-C", input.home.dir, "archive", "--format=tar", "--output", tarPath, input.commit]);
+    await input.home.git("archive", "--format=tar", `--output=${tarPath}`, input.commit);
     await runOk("tar", ["-xf", tarPath, "-C", dir]);
     await symlink(PRODUCT_NODE_MODULES, join(dir, "node_modules"), "dir");
     await runOk("npm", ["run", "build"], { cwd: dir, timeoutMs: 180_000 });
