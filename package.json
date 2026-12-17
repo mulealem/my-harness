@@ -1,0 +1,22 @@
+{
+  "name": "trp-sdk-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Alternative delivery harness built on the Claude Agent SDK, single model deepseek-flash",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\"",
+    "spike": "node dist/tools/smoke-sdk.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "latest",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}
