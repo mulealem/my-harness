@@ -14,8 +14,8 @@
  *   HARNESS_HOME      fresh run home (default run/halden-last-<stamp>)
  *   BUDGET_USD        default 10
  *   REPLAY_TIME_SCALE default 0.5
- *   REPLAY_BUILD_TIMEOUT_MS default 45 min
- *   REPLAY_CHANGE_TIMEOUT_MS default 25 min
+ *   REPLAY_BUILD_TIMEOUT_MS default 75 min
+ *   REPLAY_CHANGE_TIMEOUT_MS default 35 min
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -133,8 +133,8 @@ const sim = new SimHours({
   timeScale: Number(process.env.REPLAY_TIME_SCALE ?? "0.5"),
   approvalDelayMs: 4_000,
   pollMs: 500,
-  buildTimeoutMs: Number(process.env.REPLAY_BUILD_TIMEOUT_MS ?? String(45 * 60_000)),
-  changeTimeoutMs: Number(process.env.REPLAY_CHANGE_TIMEOUT_MS ?? String(25 * 60_000)),
+  buildTimeoutMs: Number(process.env.REPLAY_BUILD_TIMEOUT_MS ?? String(75 * 60_000)),
+  changeTimeoutMs: Number(process.env.REPLAY_CHANGE_TIMEOUT_MS ?? String(35 * 60_000)),
   replaySubmit: true,
   pauseForChange: true,
   beforeReplay: () => {
