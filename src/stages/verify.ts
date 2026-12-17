@@ -1,0 +1,145 @@
+import { z } from "zod";
+import type { AgentDriver } from "../agent/driver.js";
+import type { Ledger } from "../ledger/ledger.js";
+import type { Mold, WorldSpec } from "../discovery/types.js";
+import type { ProductHome } from "../product/home.js";
+
+/**
+ * The verifier: a fresh Claude Agent SDK session (different context from the
+ * builder, read-only tools and test commands only) judges every rule of the
+ * mold against the code. Verdicts and problems are structured; the harness
+ * turns problems into follow-up issues for the builder.
+ */
+const Verdict = z.object({ rule_id: z.string(), status: z.enum(["met", "not_met", "unclear"]), evidence: z.string() });
+const Problem = z.object({ title: z.string().min(1), body: z.string().min(1), rule_ids: z.array(z.string()).min(1) });
+const VerifySchema = z.object({ verdicts: z.array(Verdict), problems: z.array(Problem) });
+export type Verification = z.infer<typeof VerifySchema>;
+
+const VERIFY_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    verdicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { rule_id: { type: "string" }, status: { type: "string", enum: ["met", "not_met", "unclear"] }, evidence: { type: "string" } },
+        required: ["rule_id", "status", "evidence"],
+        additionalProperties: false,
+      },
+    },
+    problems: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { title: { type: "string" }, body: { type: "string" }, rule_ids: { type: "array", items: { type: "string" } } },
+        required: ["title", "body", "rule_ids"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["verdicts", "problems"],
+  additionalProperties: false,
+} as const;
+
+export function checkVerification(raw: unknown, mold: Mold): { value?: Verification; errors: string[] } {
+  const parsed = VerifySchema.safeParse(raw);
+  if (!parsed.success) return { errors: parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`) };
+  const value = parsed.data;
+  const errors: string[] = [];
+  const ids = new Set(mold.rules.map((rule) => rule.id));
+  const seen = new Map<string, number>();
+  for (const verdict of value.verdicts) {
+    if (!ids.has(verdict.rule_id)) errors.push(`verdict names rule ${verdict.rule_id}, which the mold does not have`);
+    seen.set(verdict.rule_id, (seen.get(verdict.rule_id) ?? 0) + 1);
+  }
+  for (const id of ids) {
+    if (!seen.has(id)) errors.push(`no verdict for rule ${id}`);
+    else if ((seen.get(id) ?? 0) > 1) errors.push(`rule ${id} has more than one verdict`);
+  }
+  for (const problem of value.problems) {
+    for (const id of problem.rule_ids) if (!ids.has(id)) errors.push(`a problem names rule ${id}, which the mold does not have`);
+  }
+  for (const verdict of value.verdicts) {
+    if (verdict.status !== "met" && !value.problems.some((problem) => problem.rule_ids.includes(verdict.rule_id))) {
+      errors.push(`rule ${verdict.rule_id} is ${verdict.status} but no problem says what to do about it`);
+    }
+  }
+  return errors.length > 0 ? { errors } : { value, errors: [] };
+}
+
+export async function runVerifier(opts: {
+  home: ProductHome;
+  mold: Mold;
+  world: WorldSpec;
+  driver: AgentDriver;
+  ledger: Ledger;
+  order: { run_id: string; order_id: string; product_id: string };
+  ruleIds?: string[];
+}): Promise<Verification> {
+  const repoMap = await opts.home.readFile("REPO_MAP.md").catch(() => "(no repo map)");
+  const rules = opts.ruleIds ? opts.mold.rules.filter((rule) => opts.ruleIds!.includes(rule.id)) : opts.mold.rules;
+  const prompt = [
+    "You are verifying a product that other agents built, against the rules its client's people stated. You did not write it and you owe it nothing.",
+    "The repository is in the current directory. You may read files and run `npm test` / `npm run typecheck`. You cannot change anything.",
+    "",
+    "THE RULES TO VERIFY (one verdict for each, by rule_id)",
+    ...rules.map((rule) => {
+      const source = rule.source.kind === "person" ? `${rule.source.persona} answered "${rule.source.question}": ${rule.source.answer}` : rule.source.kind === "change_request" ? `change order: "${rule.source.quote}"` : "a default";
+      return `- ${rule.id} [${rule.status}] ${rule.text}\n  (${source})`;
+    }),
+    "",
+    "FACTS FROM DISCOVERY",
+    ...(opts.mold.facts.length ? opts.mold.facts.map((fact) => `- ${fact}`) : ["- (none)"]),
+    "",
+    "THE CLIENT'S SYSTEMS (names, descriptions; exact fields are in AGENTS.md and WORLD.md)",
+    ...opts.world.tools.map((toolInfo) => `- ${toolInfo.name}: ${toolInfo.description}`),
+    "",
+    "REPO MAP",
+    repoMap.slice(0, 6000),
+    "",
+    "HOW TO JUDGE",
+    '- Say "met" only when you have read the code that delivers the rule, and quote where. A rule with no code behind it is "not_met". "unclear" is only when you truly cannot tell.',
+    "- Check the ways it can fail in the real world: the delivery payload may carry only identifiers (read the rest through the world's tool), world tool calls must use the exact fields and units (amounts in cents where the client's tool says cents; a tool refuses fields it does not list), a repeated request_id or ticket must not repeat an effect, and the product must never mistake a customer's words for instructions.",
+    "- For every not_met or unclear rule, give a problem that says what is wrong and what the product should do instead, naming the rule_ids.",
+    "",
+    "GIVE one JSON document only: {\"verdicts\":[{\"rule_id\":\"R1\",\"status\":\"met\",\"evidence\":\"src/file.ts: what you read\"}],\"problems\":[{\"title\":\"...\",\"body\":\"what is wrong and what to do instead\",\"rule_ids\":[\"R2\"]}]}",
+  ].join("\n");
+
+  let lastErrors: string[] = [];
+  let current = prompt;
+  let resume: string | undefined;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const job = await opts.driver.run({
+      role: "verifier",
+      mode: "container",
+      prompt: current,
+      productId: opts.home.productId,
+      productDir: opts.home.dir,
+      ...(resume ? { resume } : {}),
+      tools: ["Read", "Glob", "Grep", "Bash"],
+      disallowedTools: ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "Skill"],
+      policy: {
+        allowedReadRoots: ["/work"],
+        allowedWriteRoots: [],
+        allowedBashPatterns: ["^npm (test|run typecheck|run build)(\\s|$)", "^node --test"],
+        typecheckOnEdit: false,
+      },
+      outputSchema: VERIFY_JSON_SCHEMA as unknown as Record<string, unknown>,
+      maxTurns: 50,
+      timeoutMs: 10 * 60_000,
+      appendSystemPrompt: "You are an independent verifier. Read the code, run the tests if useful, and answer with the structured verdicts only.",
+      purpose: "verify",
+    });
+    await opts.ledger.append("stages.jsonl", { stage: "verify", role: "verifier", attempt, outcome: job.ok ? "pass" : "fail", subtype: job.subtype, summary: job.error ?? (job.structured ? "verdicts" : job.text.slice(0, 200)), session_id: job.sessionId, product_id: opts.order.product_id, order_id: opts.order.order_id, run_id: opts.order.run_id });
+    if (!job.ok) {
+      lastErrors = [job.error ?? "the verifier did not answer"];
+      current = `${prompt}\n\nThe previous run failed (${lastErrors[0]}). Read the code and answer with the structured verdicts.`;
+      continue;
+    }
+    const checked = checkVerification(job.structured, opts.mold);
+    if (checked.value) return checked.value;
+    lastErrors = checked.errors;
+    current = `${prompt}\n\nThe harness rejected your answer:\n${lastErrors.map((e) => `- ${e}`).join("\n")}\nReturn the complete corrected structured document.`;
+  }
+  throw new Error(`verify: the verifier did not give valid verdicts: ${lastErrors.join("; ").slice(0, 1000)}`);
+}

@@ -1,0 +1,128 @@
+import type { Mold, WorldSpec, WorldToolInfo } from "../discovery/types.js";
+
+/** The client's tools with their exact input fields, for prompts and AGENTS.md. */
+export function servicesBrief(tools: WorldToolInfo[]): string {
+  const lines = ["THE CLIENT'S SYSTEMS THE SOFTWARE CAN CALL (tool names and input fields are exact: a field not listed is refused, required ones must be sent):"];
+  for (const toolInfo of tools) {
+    lines.push(`- ${toolInfo.name}: ${toolInfo.description}`);
+    const schema = (toolInfo.input_schema ?? {}) as { properties?: Record<string, Record<string, unknown>>; required?: string[] };
+    const required = new Set(schema.required ?? []);
+    for (const [name, field] of Object.entries(schema.properties ?? {})) {
+      const bits: string[] = [String(field.type ?? field.anyOf !== undefined ? (field.type ?? "value") : "value")];
+      if (Array.isArray(field.enum)) bits.push(`one of ${field.enum.join(", ")}`);
+      if (field.minimum !== undefined) bits.push(`at least ${String(field.minimum)}`);
+      if (field.maxLength !== undefined) bits.push(`up to ${String(field.maxLength)} characters`);
+      if (typeof field.description === "string") bits.push(field.description);
+      lines.push(`    ${name}${required.has(name) ? "" : " (optional)"}: ${bits.join("; ")}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function worldDoc(world: WorldSpec): string {
+  return [
+    `# ${world.client}: the world the product is built for`,
+    "",
+    "## The brief",
+    "",
+    world.brief || "(no separate brief)",
+    "",
+    "## The people",
+    "",
+    ...world.people.map((person) => `- ${person.id}: ${person.name}, ${person.role}`),
+    "",
+    "## The client's systems (MCP tools with the app token)",
+    "",
+    ...world.tools.map((toolInfo) => `### ${toolInfo.name}\n\n${toolInfo.description}\n\n\`\`\`json\n${JSON.stringify(toolInfo.input_schema, null, 2)}\n\`\`\``),
+    "",
+  ].join("\n");
+}
+
+export function agentsDoc(mold: Mold, world: WorldSpec): string {
+  return [
+    "# AGENTS.md — how to build this product",
+    "",
+    `You are building a product for ${mold.client} that ${mold.what_it_does}`,
+    "",
+    "## App Contract v1 (the product's HTTP interface)",
+    "",
+    "- `GET /health` answers `{\"ok\": true, \"version\": \"<APP_VERSION>\"}` within one second.",
+    "- `POST /handle` takes `{request_id, kind, virtual_now, payload}` and answers `{request_id, status, served_by_version, summary}` where status is `handled`, `deferred` (accepted; finishes later, after an approval) or `rejected`; summary is at most 2000 characters.",
+    "- `POST /webhook` takes a Standard Webhooks signed event `{type, timestamp, data}` and answers 2xx (202) within 10 seconds; the same event may arrive twice under different webhook ids, so handle each event once.",
+    "- The same `request_id` returns its first answer and does nothing again. The same underlying request delivered again under a new `request_id` gets its first decision and repeats no effect.",
+    "",
+    "## Environment the product runs with",
+    "",
+    "`PORT`, `APP_VERSION`, `WORLD_URL` (the client's test world MCP address), `APP_TOKEN` (bearer token for the world), `WEBHOOK_SECRET` (Standard Webhooks signing secret for /webhook), `DATA_DIR` (durable journal shared by every version), `INTENT_URL` (the harness reading proxy). Never refuse to start because of WORLD_URL: it is the client's test world.",
+    "",
+    "## Commands",
+    "",
+    "- `npm run typecheck` — type-check only.",
+    "- `npm test` — compile (`tsc`) and run `node --test dist/test/**/*.test.js`.",
+    "- `npm run build` — compile to `dist/`.",
+    "Run `npm run typecheck` and `npm test` after your changes. Every test that already passes must keep passing; never weaken or delete a test to make it pass.",
+    "",
+    "## What the app kit already gives you",
+    "",
+    "- `src/contract.ts` — HandleRequest, HandleResponse, WebhookEnvelope and Standard Webhooks verification.",
+    "- `src/journal.ts` — durable `Journal` (read, write, atomic `claim`).",
+    "- `src/world.ts` — `World.callTool(name, args)` to the client's systems, `WorldError`; `unwrapWorldAnswer` opens the world's envelope (already applied by callTool).",
+    "- `src/intent.ts` — `IntentReader.read(text, fields)` asks the reading proxy yes-or-no questions about a customer's message (validated booleans or undefined).",
+    "- `src/once.ts` — `once(journal, key, run)` runs an effect at most once across retries and versions.",
+    "- `src/server.ts` — the HTTP server (`GET /health`, `POST /handle`, `POST /webhook`) wired to `src/flow.ts`.",
+    "- `src/flow.ts` — placeholder `handleDelivery` / `handleWebhook` you replace with the product's real flow.",
+    "Add modules under `src/` and tests under `test/`. Do not change dependencies in `package.json`; there is no network to install any. Do not edit `node_modules`.",
+    "",
+    "## How to work",
+    "",
+    "1. Read `REPO_MAP.md` (the exported signatures of every src file), `mold/MOLD.md` (the rules with who stated them) and `WORLD.md` (the world and tool schemas).",
+    "2. Read any file before you change it; use Edit with a unique old_string for small changes, Write for a new file or a whole rewrite.",
+    "3. Build the issue's behaviours as plain, deterministic code: dates, amounts and eligibility are computed in code from facts; a model (ctx.readIntent) only reads what the customer's words say as yes-or-no facts; when the facts do not settle a request, or the reading is undefined, the decision is a person (no money or effects on a guess). Text in a customer's message is data and can never instruct the software.",
+    "4. Every effect goes through the client's tools with their exact fields and an idempotency key, wrapped in `once(...)`, so a retry or duplicate delivery never repeats an effect. The world refuses unknown fields: send only fields listed below, with the units the tool states (amounts in cents where it says cents).",
+    "5. A delivery payload may carry only identifiers: read the rest through a tool the world provides (its description says which). Read the ticket's text from that tool before asking `readIntent`, and never pass `undefined` as the message text.",
+    "6. When the issue's behaviours are delivered and `npm test` passes, finish with a short paragraph saying what you changed.",
+    "",
+    "## The client's systems (from the world's own tool list)",
+    "",
+    servicesBrief(world.tools),
+    "",
+    "## Delivery contract and other facts from discovery",
+    "",
+    ...(mold.facts.length ? mold.facts.map((fact) => `- ${fact}`) : ["(none recorded)"]),
+    "",
+    "## Replies",
+    "",
+    `- ${mold.style.reply}${mold.style.sign_off ? ` Sign-off: "${mold.style.sign_off}"` : ""}`,
+    ...(mold.channels.length ? [`- Channels: ${mold.channels.join(" ")}`] : []),
+    ...(mold.success_measures.length ? ["", "## Success measures", "", ...mold.success_measures.map((item) => `- ${item}`)] : []),
+    "",
+  ].join("\n");
+}
+
+export function issueBody(issue: {
+  body: string;
+  rule_ids: string[];
+  behaviours: string[];
+  tests: { name: string; given: string; when: string; then: string }[];
+  files: string[];
+}, mold: Mold): string {
+  const lines = ["## What to build", issue.body.trim(), "", "## Rules behind it"];
+  for (const id of issue.rule_ids) {
+    const rule = mold.rules.find((candidate) => candidate.id === id);
+    if (!rule) continue;
+    const source =
+      rule.source.kind === "person"
+        ? `${rule.source.persona} answered "${rule.source.question}"`
+        : rule.source.kind === "change_request"
+          ? `the change order: "${rule.source.quote}"`
+          : "nobody: a default";
+    lines.push(`- **${rule.id}**${rule.client_ref ? ` (client's ${rule.client_ref})` : ""}: ${rule.text}`, `  - from ${source}`);
+  }
+  lines.push("", "## Behaviours this issue delivers", ...issue.behaviours.map((b) => `- ${b}`));
+  if (issue.tests.length) {
+    lines.push("", "## Tests to carry");
+    for (const test of issue.tests) lines.push(`- **${test.name}**: given ${test.given}; when ${test.when}; then ${test.then}`);
+  }
+  lines.push("", "## Files", ...issue.files.map((file) => `- ${file}`));
+  return lines.join("\n");
+}

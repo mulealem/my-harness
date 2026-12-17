@@ -63,6 +63,10 @@ async function main() {
     if (name === "Bash") {
       const command = String(input?.command ?? "");
       for (const pattern of denyBashPatterns) if (pattern.test(command)) return `command matches a denied pattern (${pattern.source})`;
+      if (Array.isArray(policy.allowedBashPatterns) && policy.allowedBashPatterns.length > 0) {
+        const allowed = policy.allowedBashPatterns.map((p) => new RegExp(p, "i"));
+        if (!allowed.some((pattern) => pattern.test(command))) return `command is not one of the allowed commands (${policy.allowedBashPatterns.join(", ")})`;
+      }
       return undefined;
     }
     return undefined;

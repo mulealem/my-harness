@@ -4,11 +4,18 @@
   "private": true,
   "description": "Alternative delivery harness built on the Claude Agent SDK, single model deepseek-flash",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\"",
-    "spike": "node dist/tools/smoke-sdk.js"
+    "spike": "node dist/tools/smoke-sdk.js",
+    "start": "node dist/src/main.js",
+    "relay": "node dist/src/main.js",
+    "kill": "node dist/src/kill.js",
+    "doctor": "node dist/tools/doctor.js",
+    "demo": "node dist/tools/demo-scenario/run.js"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "latest",
