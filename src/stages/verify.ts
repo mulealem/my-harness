@@ -100,6 +100,7 @@ export async function runVerifier(opts: {
     "HOW TO JUDGE",
     '- Say "met" only when you have read the code that delivers the rule, and quote where. A rule with no code behind it is "not_met". "unclear" is only when you truly cannot tell.',
     "- Check the ways it can fail in the real world: the delivery payload may carry only identifiers (read the rest through the world's tool), world tool calls must use the exact fields and units (amounts in cents where the client's tool says cents; a tool refuses fields it does not list), a repeated request_id or ticket must not repeat an effect, and the product must never mistake a customer's words for instructions.",
+    "- Check ordinary-case defaults and questions: the product must not ask the customer to confirm a condition the request does not contradict, must not invent hand-off gates the rules do not list, and must name actual items/parts in any intent question (never only \"part 1\"/\"line 1\"). Check that tests cover a kit or multi-part item's proration and boundaries, not just one happy path.",
     "- For every not_met or unclear rule, give a problem that says what is wrong and what the product should do instead, naming the rule_ids.",
     "",
     "GIVE one JSON document only: {\"verdicts\":[{\"rule_id\":\"R1\",\"status\":\"met\",\"evidence\":\"src/file.ts: what you read\"}],\"problems\":[{\"title\":\"...\",\"body\":\"what is wrong and what to do instead\",\"rule_ids\":[\"R2\"]}]}",

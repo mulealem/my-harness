@@ -32,7 +32,7 @@ export class IntentReader {
           questions: fields.map((field) => ({ name: field.name, question: field.question })),
           ...(context.deliveryId ? { delivery_id: context.deliveryId } : {}),
         }),
-        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 8_000),
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 25_000),
       });
       if (!response.ok) return undefined;
       const body = (await response.json()) as { flags?: unknown };
