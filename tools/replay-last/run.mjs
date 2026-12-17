@@ -50,7 +50,7 @@ const WORLD_DOCS = {
   helpdesk_customer_returns:
     "Returns {customer_id?, returns: <number of returns completed in the last days days>, days, dates:[YYYY-MM-DD]}; with no matching customer returns {customer: null, returns: 0, dates: []}.",
   payments_get_order:
-    "Returns {order_id, customer_id, customer_email, gift (boolean), delivery_date (YYYY-MM-DD, the day of delivery is day 0), shipping_fee, shipping_refunded, open_dispute (boolean), halden_error (boolean), lines: [{line_id, item (SKU), name?, price_paid, final_sale, already_refunded, stock, kit?: {parts: [{part_id, name, list_price}]}}]}. " +
+    "Returns {order_id, customer_id, customer_email, gift (boolean), delivery_date (YYYY-MM-DD, the day of delivery is day 0), shipping_fee, shipping_refunded, open_dispute (boolean), halden_error (boolean: true when the order is Halden Trail's error, meaning the wrong item or damage on arrival), lines: [{line_id, item (SKU), name?, price_paid, final_sale, already_refunded, stock, kit?: {parts: [{part_id, name, list_price}]}}]}. " +
     "All money amounts in this world are US dollar numbers (not cents), to the cent; prices include tax.",
   payments_find_orders: "Returns {orders: [Order]} where each order has the same shape as payments_get_order; empty when the email matches none.",
   payments_refund:

@@ -64,7 +64,7 @@ export class World {
 
   async call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> {
     let lastError: unknown;
-    const retries = this.opts.retries ?? 4;
+    const retries = this.opts.retries ?? 10;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const client = await this.session();
@@ -101,7 +101,7 @@ export class World {
         lastError = error;
         this.client = undefined;
         if (attempt === retries) break;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 3_000)));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(300 * 2 ** attempt, 4_000)));
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
