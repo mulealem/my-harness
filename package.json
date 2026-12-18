@@ -15,6 +15,7 @@
     "relay": "node dist/src/main.js",
     "kill": "node dist/src/kill.js",
     "doctor": "node dist/tools/doctor.js",
+    "replay:capture": "node tools/replay-capture/run.mjs",
     "demo": "node dist/tools/demo-scenario/run.js"
   },
   "dependencies": {

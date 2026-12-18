@@ -16,6 +16,7 @@ import { ProductHome } from "../product/home.js";
 import { buildRelease, nextVersion, type Release } from "../product/release.js";
 import { TrafficChannel } from "../traffic/channel.js";
 import { WorldClient } from "../world/client.js";
+import { worldLogger } from "../capture/capture.js";
 import type { WorldGate } from "../world/gate.js";
 import { writeJsonAtomic } from "../util/fs.js";
 import { runArchitect, savePlan } from "./architect.js";
@@ -95,6 +96,7 @@ export class StagePipeline {
           conversationsDir: this.opts.paths.conversations,
           gatewayUrl: this.opts.gatewayUrl,
           gatewayToken: this.opts.gatewayToken,
+          ledgerDir: this.paths().ledger,
         });
     const { mold, world } = discovered;
     this.opts.ledger.append("stages.jsonl", {
@@ -169,6 +171,7 @@ export class StagePipeline {
           conversationsDir: this.opts.paths.conversations,
           gatewayUrl: this.opts.gatewayUrl,
           gatewayToken: this.opts.gatewayToken,
+          ledgerDir: this.paths().ledger,
         });
     const mold = changed.mold;
     const directives = changed.change.directives ?? [];
@@ -306,7 +309,8 @@ export class StagePipeline {
       await this.opts.ledger.append("releases.jsonl", { event: "build_complete", product_id: order.product_id, version: release.version, commit: release.commit, run_id: order.run_id, order_id: order.order_id, seq: answer?.seq });
       return;
     }
-    const world = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token });
+    const log = worldLogger(this.paths().ledger, "announce");
+    const world = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, ...(log ? { log } : {}) });
     try {
       const publicUrl = this.opts.publicUrl;
       const answer = await world.markBuildComplete(order.order_id, {
@@ -336,7 +340,8 @@ export class StagePipeline {
 
   private async reportChangeLive(order: Order, release: Release): Promise<unknown> {
     if (this.opts.reportChangeLive) return this.opts.reportChangeLive(order, release);
-    const world = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token });
+    const log = worldLogger(this.paths().ledger, "report-change");
+    const world = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, ...(log ? { log } : {}) });
     try {
       const publicUrl = this.opts.publicUrl;
       return await world.reportChangeLive(order.order_id, release.version, {

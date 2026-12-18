@@ -5,6 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { ChangeDirective } from "../discovery/types.js";
 import { logEvent } from "../util/log.js";
 import { WorldClient, WorldError } from "./client.js";
+import { capture } from "../capture/capture.js";
 
 interface GateProduct {
   upstreamUrl: string;
@@ -25,6 +26,8 @@ interface GateProduct {
 export class WorldGate {
   private server: ReturnType<typeof createServer> | undefined;
   private readonly products = new Map<string, GateProduct>();
+
+  constructor(private readonly opts: { ledgerDir?: string } = {}) {}
 
   get url(): string {
     const address = this.server?.address();
@@ -111,18 +114,22 @@ export class WorldGate {
       mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
         const name = request.params.name;
         const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+        const started = Date.now();
         try {
           const value = await product.world.callTool(name, args);
+          await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: true, result: value, ms: Date.now() - started });
           for (const directive of product.directives) {
             if (directive.kind !== "after_tool" || directive.after_tool !== name) continue;
             await this.runDirective(productId, product, directive, args);
           }
           return toolResult(value);
         } catch (error) {
+          const code = error instanceof WorldError ? error.code : "world_unavailable";
+          const message = error instanceof Error ? error.message : String(error);
+          await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: false, error: { code, message }, ms: Date.now() - started });
           if (error instanceof WorldError) {
             return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: error.message, code: error.code }) }] };
           }
-          const message = error instanceof Error ? error.message : String(error);
           return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: message, code: "world_unavailable" }) }] };
         }
       });
@@ -142,15 +149,20 @@ export class WorldGate {
 
   private async runDirective(productId: string, product: GateProduct, directive: ChangeDirective, originalArgs: Record<string, unknown>): Promise<void> {
     const args = renderArguments(directive.arguments, productId, originalArgs);
+    const started = Date.now();
     try {
       const result = await product.world.callTool(directive.call_tool, args);
+      await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate-directive", product_id: productId, tool: directive.call_tool, args, ok: true, result, ms: Date.now() - started });
       logEvent("change_directive_applied", { product_id: productId, after_tool: directive.after_tool, call_tool: directive.call_tool, result: summarize(result) });
     } catch (error) {
+      const code = error instanceof WorldError ? error.code : "world_unavailable";
+      const message = error instanceof Error ? error.message : String(error);
+      await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate-directive", product_id: productId, tool: directive.call_tool, args, ok: false, error: { code, message }, ms: Date.now() - started });
       logEvent("change_directive_error", {
         product_id: productId,
         after_tool: directive.after_tool,
         call_tool: directive.call_tool,
-        error: error instanceof Error ? error.message.slice(0, 300) : String(error),
+        error: message.slice(0, 300),
       });
     }
   }

@@ -95,6 +95,28 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    `report_change_live` (only `order_id`, `version`, `commit_sha`, `endpoints`), and drain the old
    version behind it.
 
+## Capture and local replay
+
+Every worker run writes a complete capture under its `HARNESS_HOME/ledger/`:
+
+- `simhours_items.jsonl` — raw relay items and replies (tokens/secrets redacted)
+- `world_calls.jsonl` — every harness/discovery/product world tool call and response (including through the world gate and change directives)
+- `delivery_payloads.jsonl` — every delivery's full payload and answer
+- `llm_messages.jsonl` — every model request and response body (in addition to `llm_calls.jsonl` usage/cost)
+
+After one Sim Hours attempt, replay that capture locally against a fresh harness home without using
+another attempt:
+
+```bash
+CAPTURE_HOME=/root/trp_generic/run/<attempt-home> BUDGET_USD=10 \
+  node tools/replay-capture/run.mjs
+```
+
+The replay serves the captured world calls from a local MCP mock world, replays the captured
+order, deliveries, webhooks and change order against the new harness, and writes a new home and
+`replay_report.json`. New discovery questions that were never captured get a best-effort recorded
+answer; the real Friday world itself is only available inside a Sim Hours run.
+
 ## The one-model LLM gateway (`src/llm/gateway.ts`)
 
 Every LLM call — SDK sessions, discovery/architect/verifier, and the product reading proxy

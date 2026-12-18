@@ -71,6 +71,14 @@ export class TrafficChannel {
           served_by_version: result.served_by_version,
           summary: result.summary,
         });
+        await this.deps.ledger?.append("delivery_payloads.jsonl", {
+          request_id: input.request_id,
+          product_id: input.product_id,
+          kind: input.kind,
+          virtual_now: input.virtual_now,
+          payload: input.payload,
+          result,
+        });
         return result;
       },
       (error: unknown) => {

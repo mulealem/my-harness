@@ -3,6 +3,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Frontdoor } from "../frontdoor/frontdoor.js";
 import { newWebhookId, signedHeaders } from "../frontdoor/webhooks.js";
 import { logEvent } from "../util/log.js";
+import { capture } from "../capture/capture.js";
 
 /**
  * The Sim Hours Relay transport: the harness connects out and long-polls the
@@ -53,6 +54,8 @@ export interface RelayOptions {
   webhookTarget: (productHint?: string) => WebhookTarget | undefined;
   waitSeconds?: number;
   onEvent?: (event: Record<string, unknown>) => void;
+  /** Where raw inbound items and outbound replies are captured (ledger dir). */
+  ledgerDir?: string;
 }
 
 class RelayConnection {
@@ -155,6 +158,7 @@ export class RelayAdapter {
   }
 
   async handleItem(item: RelayItem): Promise<void> {
+    await capture(this.opts.ledgerDir, "simhours_items.jsonl", { direction: "in", item });
     const messageId = String(item.message_id ?? item.messageId ?? item.id ?? "");
     const kind = String(item.kind ?? item.item_kind ?? "").toLowerCase();
     if (!messageId) return;
@@ -181,6 +185,7 @@ export class RelayAdapter {
     } else {
       args.output = body.output ?? {};
     }
+    await capture(this.opts.ledgerDir, "simhours_items.jsonl", { direction: "out", reply: args });
     try {
       await this.connection!.call("endpoint_reply", args);
     } catch (error) {

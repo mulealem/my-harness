@@ -28,6 +28,8 @@ export interface GatewayOptions {
   /** When set, callers must present this bearer token / x-api-key (a per-run nonce for containers). */
   authToken?: string;
   logPath?: string;
+  /** When set, every /v1/messages request and response body is captured here (one JSON line per call). */
+  capturePath?: string;
   /** Most the run may spend, in USD (flash prices). */
   budgetUsd?: number;
   killFile?: string;
@@ -143,6 +145,7 @@ export class LlmGateway {
       return this.json(res, 200, { input_tokens: input });
     }
 
+    const capturedRequest = JSON.parse(JSON.stringify(body)) as Record<string, unknown>;
     const askedModel = String(body.model ?? "");
     const stream = body.stream === true;
     body.model = this.model;
@@ -163,6 +166,10 @@ export class LlmGateway {
     let status = 502;
     let usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let error: string | undefined;
+    let capturedResponse = "";
+    const captureChunk = (text: string) => {
+      if (capturedResponse.length < 4 * 1024 * 1024) capturedResponse = (capturedResponse + text).slice(0, 4 * 1024 * 1024);
+    };
     try {
       const response = await fetch(`${this.opts.baseUrl ?? "https://api.deepseek.com/anthropic"}/v1/messages`, {
         method: "POST",
@@ -177,6 +184,7 @@ export class LlmGateway {
       if (!response.ok) {
         const text = await response.text();
         error = text.slice(0, 600);
+        captureChunk(text);
         this.json(res, status, safeJson(text, { type: "error", error: { type: "api_error", message: error } }));
       } else if (stream && response.body) {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -188,13 +196,16 @@ export class LlmGateway {
           if (done) break;
           const chunk = Buffer.from(value);
           res.write(chunk);
-          const parsed = parseSseUsage(tail + decoder.decode(chunk, { stream: true }), usage);
+          const text = decoder.decode(chunk, { stream: true });
+          captureChunk(text);
+          const parsed = parseSseUsage(tail + text, usage);
           usage = parsed.usage;
           tail = parsed.tail;
         }
         res.end();
       } else {
         const text = await response.text();
+        captureChunk(text);
         const parsed = safeJson(text, undefined) as { usage?: RawUsage } | undefined;
         if (parsed?.usage) usage = normaliseUsage(parsed.usage);
         res.writeHead(200, { "content-type": "application/json" });
@@ -222,6 +233,10 @@ export class LlmGateway {
     if (this.opts.logPath) {
       await mkdir(dirname(this.opts.logPath), { recursive: true });
       await appendFile(this.opts.logPath, `${JSON.stringify(call)}\n`);
+    }
+    if (this.opts.capturePath) {
+      await mkdir(dirname(this.opts.capturePath), { recursive: true });
+      await appendFile(this.opts.capturePath, `${JSON.stringify({ ...call, request: capturedRequest, response: capturedResponse })}\n`);
     }
     this.opts.onCall?.(call);
   }

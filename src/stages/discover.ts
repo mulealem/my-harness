@@ -5,6 +5,7 @@ import { applyMoldChanges, buildMold } from "../discovery/spec.js";
 import type { ChangeExtraction, Exchange, Mold, WorldSpec, WorldToolInfo } from "../discovery/types.js";
 import { WorldClient } from "../world/client.js";
 import type { Order } from "../frontdoor/orders.js";
+import { worldLogger } from "../capture/capture.js";
 
 export interface DiscoveryOutput {
   mold: Mold;
@@ -12,8 +13,9 @@ export interface DiscoveryOutput {
   exchanges: Exchange[];
 }
 
-async function openWorld(order: Order): Promise<{ client: WorldClient; spec: WorldSpec }> {
-  const client = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token });
+async function openWorld(order: Order, ledgerDir?: string): Promise<{ client: WorldClient; spec: WorldSpec }> {
+  const log = worldLogger(ledgerDir, "discovery");
+  const client = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, ...(log ? { log } : {}) });
   const view = await client.view();
   const listed = await client.listTools();
   const tools: WorldToolInfo[] = listed.map((tool) => ({
@@ -35,8 +37,8 @@ async function openWorld(order: Order): Promise<{ client: WorldClient; spec: Wor
 }
 
 /** Fresh discovery: the SDK discovery agent talks to the client's people; returns the mold and world spec. */
-export async function discoverOrder(input: { order: Order; productId: string; conversationsDir: string; gatewayUrl: string; gatewayToken: string }): Promise<DiscoveryOutput> {
-  const { client, spec } = await openWorld(input.order);
+export async function discoverOrder(input: { order: Order; productId: string; conversationsDir: string; gatewayUrl: string; gatewayToken: string; ledgerDir?: string }): Promise<DiscoveryOutput> {
+  const { client, spec } = await openWorld(input.order, input.ledgerDir);
   try {
     const file = join(input.conversationsDir, `${input.order.order_id}.jsonl`);
     const conversation = await Conversation.open(file, client, spec.people);
@@ -62,8 +64,9 @@ export async function discoverChange(input: {
   conversationsDir: string;
   gatewayUrl: string;
   gatewayToken: string;
+  ledgerDir?: string;
 }): Promise<{ mold: Mold; change: ChangeExtraction; world: WorldSpec; exchanges: Exchange[] }> {
-  const { client, spec } = await openWorld(input.order);
+  const { client, spec } = await openWorld(input.order, input.ledgerDir);
   try {
     const file = join(input.conversationsDir, `${input.order.order_id}.jsonl`);
     const conversation = await Conversation.open(file, client, spec.people);

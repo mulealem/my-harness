@@ -35,6 +35,7 @@ const gateway = await new LlmGateway({
   budgetUsd,
   killFile: paths.killFile,
   logPath: join(paths.ledger, "llm_calls.jsonl"),
+  capturePath: join(paths.ledger, "llm_messages.jsonl"),
 }).start(0, "0.0.0.0");
 const gatewayHostUrl = `http://127.0.0.1:${new URL(gateway.url).port}`;
 const intent = await new IntentProxy({ gatewayUrl: gatewayHostUrl, gatewayToken: nonce, model: MODEL }).start(0, "127.0.0.1");
@@ -44,7 +45,7 @@ await orders.open();
 const deployer = new Deployer(paths);
 const deadlineMs = Number(process.env.DELIVER_DEADLINE_MS ?? 60_000);
 const traffic = new TrafficChannel({ target: (productId) => deployer.target(productId), ledger, deadlineMs });
-const worldGate = await new WorldGate().start(0, "127.0.0.1");
+const worldGate = await new WorldGate({ ledgerDir: paths.ledger }).start(0, "127.0.0.1");
 const driver = new SdkDriver({ paths, gatewayHostUrl, gatewayToken: nonce, image: process.env.TRP_BUILDER_IMAGE });
 const relayMode = process.env.TRANSPORT === "relay" || Boolean(process.env.RELAY_KEY);
 
@@ -100,6 +101,7 @@ if (relayMode) {
     key: relayKey,
     frontdoor,
     waitSeconds: Number(process.env.RELAY_WAIT_S ?? 20),
+    ledgerDir: paths.ledger,
     webhookTarget: (productHint) => {
       const productId = productHint ?? orders.all().map((order) => order.product_id).find((id) => deployer.target(id) !== undefined);
       if (!productId) return undefined;

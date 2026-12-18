@@ -79,10 +79,20 @@ export interface WorldView {
 export class WorldClient {
   private client: Client | undefined;
 
-  constructor(private readonly opts: { url: string; token: string; retries?: number; timeoutMs?: number }) {}
+  constructor(
+    private readonly opts: {
+      url: string;
+      token: string;
+      retries?: number;
+      timeoutMs?: number;
+      /** Optional capture callback: every call and its result/error (no retry attempts). */
+      log?: (record: Record<string, unknown>) => void | Promise<void>;
+    },
+  ) {}
 
   async callTool<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
     const retries = this.opts.retries ?? 4;
+    const started = Date.now();
     let lastError: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
@@ -111,7 +121,9 @@ export class WorldClient {
             raw = text;
           }
         }
-        return unwrapWorldAnswer(raw) as T;
+        const value = unwrapWorldAnswer(raw) as T;
+        await this.opts.log?.({ tool: name, args, ok: true, result: value, ms: Date.now() - started });
+        return value;
       } catch (error) {
         if (error instanceof WorldError) throw error;
         lastError = error;
@@ -120,7 +132,15 @@ export class WorldClient {
         await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 3_000)));
       }
     }
-    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    const error = lastError instanceof Error ? lastError : new Error(String(lastError));
+    await this.opts.log?.({
+      tool: name,
+      args,
+      ok: false,
+      error: { code: (error as { code?: unknown }).code ?? "error", message: error.message },
+      ms: Date.now() - started,
+    });
+    throw error;
   }
 
   async listTools(): Promise<Tool[]> {
@@ -133,6 +153,7 @@ export class WorldClient {
       if (!listed.nextCursor) break;
       cursor = listed.nextCursor;
     }
+    await this.opts.log?.({ tool: "__list_tools", args: {}, ok: true, result: tools });
     return tools;
   }
 
