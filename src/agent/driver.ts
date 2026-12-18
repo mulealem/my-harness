@@ -82,7 +82,16 @@ function resultFrom(stdout: string, stderr: string, exitCode: number, timedOut: 
   const subtype = typeof resultEvent?.subtype === "string" ? resultEvent.subtype : undefined;
   const sessionId = (typeof resultEvent?.session_id === "string" ? resultEvent.session_id : undefined) ?? (typeof init?.session_id === "string" ? init.session_id : undefined);
   const isError = resultEvent?.is_error === true || (subtype !== undefined && subtype !== "success");
-  const error = errorEvent ? String(errorEvent.message ?? "agent error") : isError ? `agent result ${subtype}` : timedOut ? "the agent run timed out" : undefined;
+  const detail = stderr.trim().slice(-600);
+  const error = errorEvent
+    ? String(errorEvent.message ?? "agent error")
+    : isError
+      ? `agent result ${subtype}`
+      : timedOut
+        ? "the agent run timed out"
+        : !resultEvent && exitCode !== 0
+          ? `the agent runner exited ${exitCode}${detail ? `: ${detail}` : ""}`
+          : undefined;
   return {
     ok: Boolean(resultEvent) && !isError && !timedOut && exitCode === 0,
     ...(subtype ? { subtype } : {}),
