@@ -43,6 +43,8 @@ export class ReplayGuard {
 
 export interface FrontdoorDeps {
   orders: OrderStore;
+  /** Called synchronously when a new order is accepted, before any delivery can wait on its change. */
+  onOrderSubmitted?: (order: Order) => void;
   /** Called once per new order, after the answer has been produced. */
   onOrder: (order: Order) => Promise<void> | void;
   deliver: (input: DeliverInput) => Promise<DeliverOutput>;
@@ -76,6 +78,7 @@ export class Frontdoor {
     const response: SubmitOrderOutput = { accepted: true, product_id: productId };
     this.deps.orders.create(input, productId, response);
     const order = this.deps.orders.get(input.order_id)!;
+    this.deps.onOrderSubmitted?.(order);
     setImmediate(() => {
       void Promise.resolve(this.deps.onOrder(order)).catch((error: unknown) => {
         const note = error instanceof Error ? error.message : String(error);

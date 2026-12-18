@@ -16,6 +16,7 @@ import { ProductHome } from "../product/home.js";
 import { buildRelease, nextVersion, type Release } from "../product/release.js";
 import { TrafficChannel } from "../traffic/channel.js";
 import { WorldClient } from "../world/client.js";
+import type { WorldGate } from "../world/gate.js";
 import { writeJsonAtomic } from "../util/fs.js";
 import { runArchitect, savePlan } from "./architect.js";
 import { buildIssues } from "./build.js";
@@ -47,6 +48,8 @@ export interface PipelineOptions {
   /** Injectable world announcements for tests. */
   announceBuild?: (order: Order, release: Release) => Promise<unknown>;
   reportChangeLive?: (order: Order, release: Release) => Promise<unknown>;
+  /** Harness-owned world gate that applies runtime change directives to the live product. */
+  worldGate?: WorldGate;
 }
 
 export class StagePipeline {
@@ -69,6 +72,10 @@ export class StagePipeline {
       if (order.kind === "new_product") await this.newProduct(order);
       else await this.changeLive(order);
     } catch (error) {
+      if (order.kind === "change") {
+        this.opts.worldGate?.clearDirectives(order.product_id);
+        this.opts.traffic.changeActive(order.product_id);
+      }
       const note = (error instanceof Error ? error.message : String(error)).replace(/^implement: /, "implement: ");
       this.opts.ledger.append("orders.jsonl", { event: "failed", order_id: order.order_id, order_kind: order.kind, note }).catch(() => undefined);
       this.opts.onOrderUpdate?.(order.order_id, { state: "failed", note });
@@ -164,6 +171,20 @@ export class StagePipeline {
           gatewayToken: this.opts.gatewayToken,
         });
     const mold = changed.mold;
+    const directives = changed.change.directives ?? [];
+    if (directives.length > 0 && this.opts.worldGate) {
+      this.opts.worldGate.setDirectives(productId, directives);
+      await this.opts.ledger.append("stages.jsonl", {
+        stage: "change-directives",
+        outcome: "pass",
+        summary: directives.map((directive) => `after ${directive.after_tool} -> ${directive.call_tool}`).join("; "),
+        product_id: productId,
+        order_id: order.order_id,
+        run_id: order.run_id,
+      });
+    }
+    // Release deliveries held behind this change now that the changed behavior is active (or immediately when no directive applies).
+    this.opts.traffic.changeActive(productId);
     await writeJsonAtomic(join(home.dir, "mold", "mold.json"), mold);
     await home.writeFile("mold/MOLD.md", renderMold(mold));
     await home.commitAll(`Apply change order ${order.order_id}: mold v${mold.version}`, {
@@ -220,6 +241,7 @@ export class StagePipeline {
     await this.deployAndSmoke(order, home, release);
     const switchedAt = Date.now();
     await this.opts.deployer.switch(productId, version);
+    this.opts.worldGate?.clearDirectives(productId);
     this.update(order, { state: "live", stage: "deploy", note: `release ${version} live`, release: version });
     const reported = (await this.reportChangeLive(order, release)) as { seq?: unknown } | undefined;
     await this.opts.ledger.append("releases.jsonl", {
@@ -251,6 +273,11 @@ export class StagePipeline {
   private async deployAndSmoke(order: Order, _home: ProductHome, release: Release) {
     const productId = order.product_id;
     this.update(order, { state: "deploying", stage: "deploy", note: `starting version ${release.version}` });
+    let worldUrl = order.world.mcp_url;
+    if (this.opts.worldGate) {
+      await this.opts.worldGate.register(productId, order.world.mcp_url, order.world.app_token);
+      worldUrl = this.opts.worldGate.urlFor(productId);
+    }
     const running = await this.opts.deployer.deploy({
       productId,
       version: release.version,
@@ -258,7 +285,7 @@ export class StagePipeline {
       commit: release.commit,
       dir: release.dir,
       env: {
-        WORLD_URL: order.world.mcp_url,
+        WORLD_URL: worldUrl,
         APP_TOKEN: order.world.app_token,
         WEBHOOK_SECRET: order.world.webhook_secret ?? "",
         DATA_DIR: join(this.paths().state, "products", productId, "data"),

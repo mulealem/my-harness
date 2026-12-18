@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChangeExtraction, Exchange, Extraction, Mold, MoldRule } from "./types.js";
+import type { ChangeExtraction, Exchange, Extraction, Mold, MoldRule, WorldToolInfo } from "./types.js";
 import { CHECKLIST } from "./types.js";
 
 const Citation = z.array(z.number().int());
@@ -100,10 +100,17 @@ export function buildMold(input: { order_id: string; product_id: string; client:
 const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9$%]+/g, " ").trim();
 
 /** Checks a change reading: every change quotes the change order's own words and names a rule (or "" for a new one). */
-export function validateChange(raw: unknown, orderText: string, mold: Mold): { value?: ChangeExtraction; errors: string[] } {
+export function validateChange(raw: unknown, orderText: string, mold: Mold, tools?: WorldToolInfo[]): { value?: ChangeExtraction; errors: string[] } {
+  const directiveSchema = z.object({
+    kind: z.literal("after_tool"),
+    after_tool: z.string().min(1),
+    call_tool: z.string().min(1),
+    arguments: z.record(z.string(), z.string()),
+  });
   const schema = z.object({
     summary: z.string(),
     changes: z.array(z.object({ rule_id: z.string(), new_text: z.string().min(1), cited_quote: z.string().min(1) })),
+    directives: z.array(directiveSchema).optional().default([]),
   });
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return { errors: parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`) };
@@ -114,6 +121,25 @@ export function validateChange(raw: unknown, orderText: string, mold: Mold): { v
   for (const change of value.changes) {
     if (change.rule_id !== "" && !mold.rules.some((rule) => rule.id === change.rule_id)) errors.push(`change names rule ${change.rule_id}, which the mold does not have (ids: ${mold.rules.map((r) => r.id).join(", ")})`);
     if (!orderWords.includes(norm(change.cited_quote))) errors.push(`change to ${change.rule_id || "a new rule"} cites "${change.cited_quote}", which is not in the change order's words`);
+  }
+  for (const [index, directive] of (value.directives ?? []).entries()) {
+    const label = `directive ${index + 1}`;
+    if (tools && !tools.some((tool) => tool.name === directive.after_tool)) errors.push(`${label} after_tool ${directive.after_tool} is not one of the client's tools (${tools.map((t) => t.name).join(", ")})`);
+    const callTool = tools?.find((tool) => tool.name === directive.call_tool);
+    if (tools && !callTool) {
+      errors.push(`${label} call_tool ${directive.call_tool} is not one of the client's tools`);
+      continue;
+    }
+    if (callTool) {
+      const schema = callTool.input_schema as { properties?: Record<string, unknown>; required?: string[] };
+      const keys = Object.keys(directive.arguments);
+      for (const required of schema.required ?? []) {
+        if (!keys.includes(required)) errors.push(`${label} call_tool ${directive.call_tool} needs argument ${required}`);
+      }
+      for (const key of keys) {
+        if (schema.properties && !(key in schema.properties)) errors.push(`${label} call_tool ${directive.call_tool} has no field ${key}`);
+      }
+    }
   }
   return errors.length > 0 ? { errors } : { value, errors: [] };
 }

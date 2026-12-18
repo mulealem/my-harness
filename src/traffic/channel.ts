@@ -23,8 +23,31 @@ export interface TrafficDeps {
 export class TrafficChannel {
   private readonly results = new Map<string, DeliverOutput>();
   private readonly pending = new Map<string, Promise<DeliverOutput>>();
+  private readonly changes = new Map<string, { effectiveVirtualNow: string; ready: Promise<void>; release: () => void }>();
 
   constructor(private readonly deps: TrafficDeps) {}
+
+  /**
+   * A change order has been accepted for a product. Deliveries whose virtual
+   * time is at or after the change's virtual time wait until changeActive()
+   * releases them, so they are never decided under the superseded rule set.
+   */
+  beginChange(productId: string, effectiveVirtualNow: string): void {
+    if (this.changes.has(productId)) return;
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.changes.set(productId, { effectiveVirtualNow, ready, release });
+  }
+
+  /** The changed behavior is active (or the change failed): let held deliveries proceed. */
+  changeActive(productId: string): void {
+    const pending = this.changes.get(productId);
+    if (!pending) return;
+    this.changes.delete(productId);
+    pending.release();
+  }
 
   deliver(raw: DeliverInput): Promise<DeliverOutput> {
     const input = DeliverInput.parse(raw);
@@ -60,18 +83,30 @@ export class TrafficChannel {
   }
 
   private async forward(input: DeliverInput): Promise<DeliverOutput> {
+    const deadline = this.deps.deadlineMs ?? 60_000;
+    const started = Date.now();
+    const change = this.changes.get(input.product_id);
+    if (change && input.virtual_now >= change.effectiveVirtualNow) {
+      const remaining = Math.max(0, deadline - (Date.now() - started));
+      await Promise.race([
+        change.ready,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remaining);
+          void change.ready.finally(() => clearTimeout(timer));
+        }),
+      ]);
+    }
     const target = this.deps.target(input.product_id);
     if (!target) {
       return { request_id: input.request_id, status: "rejected", summary: `no live version of ${input.product_id}` };
     }
     target.inFlight++;
-    const started = Date.now();
     try {
       const response = await fetch(`${target.baseUrl}/handle`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ request_id: input.request_id, kind: input.kind, virtual_now: input.virtual_now, payload: input.payload }),
-        signal: AbortSignal.timeout(this.deps.deadlineMs ?? 60_000),
+        signal: AbortSignal.timeout(Math.max(1, deadline - (Date.now() - started))),
       });
       const text = await response.text();
       if (!response.ok) {
@@ -103,7 +138,7 @@ export class TrafficChannel {
         request_id: input.request_id,
         status: "rejected",
         served_by_version: target.version,
-        summary: `the product did not answer within ${this.deps.deadlineMs ?? 60_000} ms: ${message.slice(0, 300)}`,
+        summary: `the product did not answer within ${deadline} ms: ${message.slice(0, 300)}`,
       };
     } finally {
       target.inFlight = Math.max(0, target.inFlight - 1);

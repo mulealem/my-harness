@@ -12,6 +12,7 @@ import { RelayAdapter } from "./relay/adapter.js";
 import { SdkDriver } from "./agent/driver.js";
 import { StagePipeline } from "./stages/pipeline.js";
 import { TrafficChannel } from "./traffic/channel.js";
+import { WorldGate } from "./world/gate.js";
 import { logEvent } from "./util/log.js";
 
 /**
@@ -43,6 +44,7 @@ await orders.open();
 const deployer = new Deployer(paths);
 const deadlineMs = Number(process.env.DELIVER_DEADLINE_MS ?? 60_000);
 const traffic = new TrafficChannel({ target: (productId) => deployer.target(productId), ledger, deadlineMs });
+const worldGate = await new WorldGate().start(0, "127.0.0.1");
 const driver = new SdkDriver({ paths, gatewayHostUrl, gatewayToken: nonce, image: process.env.TRP_BUILDER_IMAGE });
 const relayMode = process.env.TRANSPORT === "relay" || Boolean(process.env.RELAY_KEY);
 
@@ -56,6 +58,7 @@ const pipeline = new StagePipeline({
   gatewayToken: nonce,
   intentUrl: intent.url,
   relayMode,
+  worldGate,
   publicUrl: process.env.PUBLIC_URL,
   onOrderUpdate: (orderId, patch) => orders.update(orderId, patch),
 });
@@ -63,6 +66,9 @@ const pipeline = new StagePipeline({
 const frontdoor = new Frontdoor({
   orders,
   deliver: (input) => traffic.deliver(input),
+  onOrderSubmitted: (order) => {
+    if (order.kind === "change") traffic.beginChange(order.product_id, order.virtual_now);
+  },
   onOrder: (order) => pipeline.handleOrder(order),
 });
 
@@ -112,6 +118,7 @@ const stop = async () => {
   relay?.stop();
   await relay?.close().catch(() => undefined);
   await deployer.stopAll();
+  await worldGate.close().catch(() => undefined);
   await intent.close();
   await http.close().catch(() => undefined);
   await gateway.close().catch(() => undefined);

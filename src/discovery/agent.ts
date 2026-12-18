@@ -241,11 +241,27 @@ export async function runChangeAgent(opts: ChangeAgentOptions): Promise<ChangeEx
     "THE CURRENT RULES",
     ...opts.previous.rules.map((rule) => `- ${rule.id}${rule.client_ref ? ` (client's ${rule.client_ref})` : ""}: ${rule.text}`),
     "",
+    "",
+    "THE CLIENT'S SYSTEMS (tools the product may call; exact names and field names)",
+    ...opts.tools.map((tool) => {
+      const schema = (tool.input_schema ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
+      const fields = Object.keys(schema.properties ?? {});
+      const required = new Set(schema.required ?? []);
+      return `- ${tool.name}: ${tool.description}${fields.length ? ` (fields: ${fields.map((name) => `${name}${required.has(name) ? "" : "?"}`).join(", ")})` : ""}`;
+    }),
+    "",
     "GIVE",
     "- changes: one for each rule affected. rule_id is the rule's id when an existing rule changes, or \"\" for a rule the order adds. new_text is the rule as it now reads, complete in itself, keeping every number, day and amount exactly as the order states it. cited_quote is words taken exactly from the change order that the change rests on.",
     "- Rules that state one limit together must move together: when a rule about 'above $X' has a companion about 'exactly $X' and the order changes X, give a change for BOTH rules so no rule keeps the old number.",
     '- If something the software must know is genuinely unclear, you may ask the client\'s people one short question with ask_person. Otherwise return the structured document.',
     "- Rules the order does not mention do not change; do not return them.",
+    "",
+    "RUNTIME DIRECTIVES (optional; apply a simple extra action to the live product immediately while the full rebuild runs)",
+    "- If the order adds an extra action on the client's systems after the product already does something successfully (for example, after every refund post a message in a named channel, or after every credit send a notice), emit a directive with kind \"after_tool\": after_tool is the exact existing tool the product calls (e.g. a payment/refund/credit tool), call_tool is the exact tool to call after it succeeds, and arguments are the call_tool arguments.",
+    "- Every argument value is a string template. It may contain placeholders: {{order_id}}, {{ticket_id}}, {{idempotency_key}}, {{amount}} (the original amount value), {{amount_dollars}} (the amount formatted as dollars to 2 decimals), {{reason}}, {{product_id}}, and any field of the original tool call. An argument that is exactly one placeholder keeps the original value's type.",
+    "- Use the exact tool and field names listed above; a call_tool that changes something needs its idempotency_key field, for example \"change-hook-{{idempotency_key}}\".",
+    "- Do NOT emit a directive for changes to policy rules, amounts, windows, thresholds, fees or wording; those belong in the rebuilt new version. Emit directives ONLY for an extra action triggered by a successful existing tool call.",
+    '- Include "directives": [] when there are none.',
   ].join("\n");
   let resume: string | undefined;
   let current = prompt;
@@ -255,7 +271,7 @@ export async function runChangeAgent(opts: ChangeAgentOptions): Promise<ChangeEx
     resume = outcome.sessionId ?? resume;
     if (outcome.error) throw new Error(`the change reading did not finish: ${outcome.error}`);
     if (outcome.subtype !== "success" || outcome.isError || outcome.structured === undefined) throw new Error(`the change reading did not answer with a structured document (subtype ${outcome.subtype ?? "none"})`);
-    const checked = validateChange(outcome.structured, opts.order.request_text, opts.previous);
+    const checked = validateChange(outcome.structured, opts.order.request_text, opts.previous, opts.tools);
     if (checked.value) return checked.value;
     lastErrors = checked.errors;
     current = ["The harness rejected your change reading. The problems:", ...lastErrors.map((error) => `- ${error}`), "", "Return a corrected complete structured document."].join("\n");

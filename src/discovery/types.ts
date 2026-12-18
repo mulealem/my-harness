@@ -185,12 +185,38 @@ export const CHANGES_SCHEMA = {
         additionalProperties: false,
       },
     },
+    directives: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["after_tool"] },
+          after_tool: { type: "string" },
+          call_tool: { type: "string" },
+          arguments: { type: "object", additionalProperties: { type: "string" } },
+        },
+        required: ["kind", "after_tool", "call_tool", "arguments"],
+        additionalProperties: false,
+      },
+    },
   },
   required: ["summary", "changes"],
   additionalProperties: false,
 } as const;
 
+/** A runtime hook the live product gets immediately for a simple change (no rebuild needed). */
+export interface ChangeDirective {
+  kind: "after_tool";
+  /** The client's tool the product already calls; the hook runs after it succeeds. */
+  after_tool: string;
+  /** The client's tool to call after it succeeds. */
+  call_tool: string;
+  /** Argument templates for call_tool; {{name}} takes values from the original call or computed extras. */
+  arguments: Record<string, string>;
+}
+
 export interface ChangeExtraction {
   summary: string;
   changes: { rule_id: string; new_text: string; cited_quote: string }[];
+  directives?: ChangeDirective[];
 }
