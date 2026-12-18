@@ -183,9 +183,10 @@ export class TrafficChannel {
 
   private async replayQueued(queued: DeliverInput[]): Promise<void> {
     for (const input of queued) {
-      const key = `${input.product_id}\u0000${input.request_id}`;
       const result = await this.forwardNow(input);
-      this.results.set(key, result);
+      // Keep the first (deferred) answer in the idempotency cache: a repeat of
+      // the same request_id must return the same answer. The final outcome is
+      // recorded in the ledger and in the product's own journal.
       await this.record(input, result, true);
     }
   }

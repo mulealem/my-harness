@@ -144,10 +144,9 @@ test("post-change deliveries are deferred and queued while a policy change build
     await channel.changeActive("p1");
     assert.equal(seen.length, 2);
     assert.deepEqual(seen[1], { version: "1.1.0", request_id: "post-1" });
-    const final = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
-    assert.equal(final.status, "handled");
-    assert.equal(final.served_by_version, "1.1.0");
-    assert.match(String(final.summary), /served post-1 by 1\.1\.0/);
+    const again = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
+    assert.equal(again.status, "deferred", "a repeat of the same request_id returns its first answer; the final replay is in the ledger");
+    assert.equal(seen.length, 2, "the repeat did not reach a product again");
   } finally {
     await channel.changeActive("p1");
     await new Promise<void>((resolve) => product.close(() => resolve()));

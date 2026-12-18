@@ -16,7 +16,7 @@ function defaultPersonaCap(people: number): number {
   const configured = Number(process.env.DISCOVERY_PERSONA_CAP);
   if (Number.isFinite(configured) && configured > 0) return Math.min(QUESTION_LIMIT, Math.floor(configured));
   if (people <= 1) return QUESTION_LIMIT;
-  return Math.min(QUESTION_LIMIT, Math.max(18, Math.ceil(QUESTION_LIMIT / people)));
+  return Math.min(QUESTION_LIMIT, Math.max(24, Math.ceil(QUESTION_LIMIT / people)));
 }
 
 /**

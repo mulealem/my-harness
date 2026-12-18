@@ -86,8 +86,8 @@ test("conversation refuses near-duplicate questions, caps one person's share and
   assert.match(repeat.transcript(), /note: This answer repeats/);
 
   const many = new Conversation(world, [{ id: "roisin" }, { id: "declan" }, { id: "aoife" }, { id: "tomas" }]);
-  for (let i = 1; i <= 18; i++) await many.ask("roisin", `Topic number ${i} policy?`);
-  await assert.rejects(many.ask("roisin", "Topic number nineteen policy?"), /per-person budget is 18/);
+  for (let i = 1; i <= 24; i++) await many.ask("roisin", `Topic number ${i} policy?`);
+  await assert.rejects(many.ask("roisin", "Topic number twenty five policy?"), /per-person budget is 24/);
 });
 
 test("the reading is checked against the log, the mold assigns rule ids, and a change rewrites only rules the order quotes", () => {

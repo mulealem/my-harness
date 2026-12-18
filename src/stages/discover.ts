@@ -125,6 +125,13 @@ export async function discoverOrder(input: { order: Order; productId: string; co
       gatewayToken: input.gatewayToken,
     });
     const mold = buildMold({ order_id: input.order.order_id, product_id: input.productId, client: input.order.client_name, request: input.order.request_text }, extraction, conversation.exchanges);
+    if (preloadedReads.length > 0) {
+      const existing = mold.api_notes ?? [];
+      const automatic = preloadedReads
+        .map((read) => `${read.tool}: ${JSON.stringify(read.result).slice(0, 900)}`)
+        .filter((note) => !existing.some((known) => known.startsWith(note.slice(0, 60))));
+      if (automatic.length > 0) mold.api_notes = [...existing, ...automatic].slice(0, 24);
+    }
     return { mold, world: spec, exchanges: conversation.exchanges };
   } finally {
     await client.close();
