@@ -19,6 +19,11 @@ test("the replay LLM cache key ignores volatile metadata/system-reminders but fo
   const second = request("identify the policy", "session-b", "dirty with new commit");
   assert.equal(requestCacheKey(first), requestCacheKey(second));
   assert.notEqual(requestCacheKey(first), requestCacheKey(request("identify another policy", "session-a", "clean")));
+  const exchange = (at: string) => ({ tool_result: JSON.stringify({ n: 1, at, persona_id: "sam", answer: "same" }) });
+  assert.equal(
+    requestCacheKey({ model: "deepseek-flash", messages: [{ role: "user", content: exchange("2026-12-18T12:02:20.284Z") }] }),
+    requestCacheKey({ model: "deepseek-flash", messages: [{ role: "user", content: exchange("2026-12-18T13:08:44.147Z") }] }),
+  );
 });
 
 test("the gateway caches streaming SSE model responses for replay too", async () => {

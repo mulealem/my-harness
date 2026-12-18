@@ -7,9 +7,10 @@ import { createHash } from "node:crypto";
  * tool schema, model setting and conversation message is kept.
  */
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+const WALL_AT_FIELD = /("at"\s*:\s*")[^"]*(")/g;
 
 function normalize(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(REMINDER, "<system-reminder />");
+  if (typeof value === "string") return value.replace(REMINDER, "<system-reminder />").replace(WALL_AT_FIELD, "$1<time>$2");
   if (Array.isArray(value)) return value.map(normalize);
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
