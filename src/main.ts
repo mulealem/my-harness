@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { budgetUsdFromEnv, harnessModeFromEnv, MODEL, harnessPaths, SECRETS_FILE } from "./config.js";
+import { budgetUsdFromEnv, MODEL, harnessPaths, SECRETS_FILE } from "./config.js";
 import { Deployer } from "./deploy/deployer.js";
 import { Frontdoor } from "./frontdoor/frontdoor.js";
 import { startFrontdoorHttp } from "./frontdoor/mcpServer.js";
@@ -25,7 +25,6 @@ const secrets = await readSecrets(SECRETS_FILE);
 const apiKey = secrets.DEEPSEEK_API_KEY;
 if (!apiKey) throw new Error(`DEEPSEEK_API_KEY is not in ${SECRETS_FILE}`);
 const budgetUsd = budgetUsdFromEnv(2);
-const mode = harnessModeFromEnv();
 const nonce = `nonce-${randomBytes(16).toString("hex")}`;
 const ledger = new Ledger(paths.ledger);
 const gateway = await new LlmGateway({
@@ -57,7 +56,6 @@ const pipeline = new StagePipeline({
   gatewayToken: nonce,
   intentUrl: intent.url,
   relayMode,
-  mode,
   publicUrl: process.env.PUBLIC_URL,
   onOrderUpdate: (orderId, patch) => orders.update(orderId, patch),
 });
@@ -81,7 +79,7 @@ const http = await startFrontdoorHttp({
   },
 });
 
-logEvent("pipeline", { kind: "claude-agent-sdk", model: MODEL, mode, budget_usd: budgetUsd, intent_url: intent.url, frontdoor_url: http.url, home: paths.root, relay: relayMode });
+logEvent("pipeline", { kind: "claude-agent-sdk", model: MODEL, budget_usd: budgetUsd, intent_url: intent.url, frontdoor_url: http.url, home: paths.root, relay: relayMode });
 
 let relay: RelayAdapter | undefined;
 if (relayMode) {

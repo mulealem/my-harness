@@ -23,28 +23,12 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 17 tests: unit + scripted end-to-end + contract-check stub, no network/keys (Docker for the kit test)
+npm test                      # 15 tests: unit + scripted end-to-end, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)
 npm run kill                  # writes state/KILL: the gateway refuses every later model call
 ```
-
-### Contract-check mode
-
-`HARNESS_MODE` selects the order pipeline:
-
-- `auto` (default) — detects the Sim Hours **Factory contract check** world from its brief (the
-  non-graded check that asks for a "stub release") and releases the fast no-op stub product in
-  seconds, with no model calls. Every real/graded scenario uses the full agent pipeline.
-- `full` — force the agent pipeline even if the brief asks for a stub.
-- `stub` — force the fast no-op stub release (contract-check only; no discovery, planning, building,
-  verification or model calls).
-
-The stub answers every delivery `handled` and stores the answer by `request_id`, so its deliveries
-always meet the deadline and leave no side effects that could violate a change-order rule. A change
-order is recorded and re-released as the next version in blue-green fashion. The relay worker defaults
-to `HARNESS_MODE=auto`.
 
 Sim Hours relay worker (outbound only; fresh home per run; secrets sourced by the shell wrapper):
 
