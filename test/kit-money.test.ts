@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { findMoneyMentions, moneyToMinor, parseMajorMoney } from "../templates/app-kit/src/money.js";
-import { unwrapRecord } from "../templates/app-kit/src/world.js";
+import { readBoolean, readInteger, readString, unwrapRecord } from "../templates/app-kit/src/world.js";
 
 test("money helpers parse integer minor units, decimal major strings and customer text", () => {
   assert.equal(moneyToMinor(5900), 5900);
@@ -38,4 +38,10 @@ test("unwrapRecord keeps real top-level fields when the nested record has blanks
   assert.equal(order.tz, "Europe/Dublin");
   assert.equal(order.total, 2237);
   assert.equal(order.customer, "cust-LR1");
+
+  assert.equal(readBoolean({}, ["shipping_refunded"]), false);
+  assert.equal(readBoolean({ shipping_refunded: true }, ["shipping_refunded"]), true);
+  assert.equal(readString({ order_id: "O-1005" }, ["order_id", "orderId"]), "O-1005");
+  assert.equal(readInteger({ amount: "500" }, ["amount"]), 500);
+  assert.equal(readInteger({}, ["amount"]), undefined);
 });

@@ -66,7 +66,7 @@ export function agentsDoc(mold: Mold, world: WorldSpec): string {
     "",
     "- `src/contract.ts` — HandleRequest, HandleResponse, WebhookEnvelope and Standard Webhooks verification.",
     "- `src/journal.ts` — durable `Journal` (read, write, atomic `claim`).",
-    "- `src/world.ts` — `World.callTool(name, args)` to the client's systems, `WorldError`; `unwrapWorldAnswer` opens the world's envelope (already applied by callTool); `unwrapRecord(raw, keys?)` merges a top-level tool answer with a nested domain object (for example `{ticket: {...}}`) so fields one level deeper are available.",
+    "- `src/world.ts` — `World.callTool(name, args)` to the client's systems, `WorldError`; `unwrapWorldAnswer` opens the world's envelope (already applied by callTool); `unwrapRecord(raw, keys?)` merges a top-level tool answer with a nested domain object (for example `{ticket: {...}}`) so fields one level deeper are available; `readString`, `readBoolean` (with fallback) and `readInteger` read optional fields without throwing when a field is absent.",
     "- `src/money.ts` — `moneyToMinor(value, unit)` converts numeric or string amounts to integer minor units (`\"12.50\"` -> 1250, `5900` -> 5900; pass `\"major\"` or `\"minor\"` when the field's unit is known); `findMoneyMentions(text)` lists positive money mentions in customer text as minor units, including bare decimals without a currency symbol (`5.00`), while skipping ids and dates. Use these before asking the customer for an amount.",
     "- `src/intent.ts` — `IntentReader.read(text, fields)` asks the reading proxy yes-or-no questions about a customer's message (validated booleans or undefined).",
     "- `src/once.ts` — `once(journal, key, run)` runs an effect at most once across retries and versions.",

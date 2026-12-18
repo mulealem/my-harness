@@ -23,7 +23,7 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 22 tests: unit + scripted end-to-end + change overlay/gate/deferred queue, no network/keys (Docker for the kit test)
+npm test                      # 25 tests: unit + scripted end-to-end + change overlay/gate/deferred queue + replay cache, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)
@@ -125,6 +125,16 @@ The replay serves the captured world calls from a local MCP mock world, replays 
 order, deliveries, webhooks and change order against the new harness, and writes a new home and
 `replay_report.json`. New discovery questions that were never captured get a best-effort recorded
 answer; the real Friday world itself is only available inside a Sim Hours run.
+
+Both replay scripts enable the **replay-only LLM cache** (`run/llm-cache/`, override with
+`LLM_CACHE_DIR`). Successful model responses are keyed by a normalized request (volatile
+metadata/session ids and system-reminder blocks are ignored); an identical request is served
+from disk at zero token cost and logged with `"cached": true` in `llm_calls.jsonl`. The real relay
+worker never sets `LLM_CACHE_DIR`. Existing captures can seed the cache with:
+
+```bash
+node tools/seed-llm-cache.mjs run/<completed-run-home> [run/llm-cache]
+```
 
 ## The one-model LLM gateway (`src/llm/gateway.ts`)
 

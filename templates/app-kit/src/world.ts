@@ -81,6 +81,34 @@ export function unwrapRecord(raw: unknown, nestedKeys: string[] = ["ticket", "or
   return out;
 }
 
+/** Tolerant readers for tool records: an absent optional field uses a safe default instead of throwing. */
+export function readString(record: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
+export function readBoolean(record: Record<string, unknown>, keys: string[], fallback = false): boolean {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "boolean") return value;
+    if (value === 1 || value === "true" || value === "yes") return true;
+    if (value === 0 || value === "false" || value === "no") return false;
+  }
+  return fallback;
+}
+
+export function readInteger(record: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isInteger(value)) return value;
+    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return Number(value.trim());
+  }
+  return undefined;
+}
+
 export class World {
   private client: Client | undefined;
 

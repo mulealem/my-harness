@@ -36,6 +36,7 @@ const gateway = await new LlmGateway({
   killFile: paths.killFile,
   logPath: join(paths.ledger, "llm_calls.jsonl"),
   capturePath: join(paths.ledger, "llm_messages.jsonl"),
+  ...(process.env.LLM_CACHE_DIR ? { cacheDir: process.env.LLM_CACHE_DIR } : {}),
 }).start(0, "0.0.0.0");
 const gatewayHostUrl = `http://127.0.0.1:${new URL(gateway.url).port}`;
 const intent = await new IntentProxy({ gatewayUrl: gatewayHostUrl, gatewayToken: nonce, model: MODEL }).start(0, "127.0.0.1");
@@ -86,7 +87,7 @@ const http = await startFrontdoorHttp({
   },
 });
 
-logEvent("pipeline", { kind: "claude-agent-sdk", model: MODEL, budget_usd: budgetUsd, intent_url: intent.url, frontdoor_url: http.url, home: paths.root, relay: relayMode });
+logEvent("pipeline", { kind: "claude-agent-sdk", model: MODEL, budget_usd: budgetUsd, intent_url: intent.url, frontdoor_url: http.url, home: paths.root, relay: relayMode, ...(process.env.LLM_CACHE_DIR ? { llm_cache: process.env.LLM_CACHE_DIR } : {}) });
 
 let relay: RelayAdapter | undefined;
 if (relayMode) {

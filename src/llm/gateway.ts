@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { appendFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { requestCacheKey } from "./cache.js";
 
 /**
  * The harness's single-model LLM gateway.
@@ -30,6 +31,8 @@ export interface GatewayOptions {
   logPath?: string;
   /** When set, every /v1/messages request and response body is captured here (one JSON line per call). */
   capturePath?: string;
+  /** Replay/local development only: cache successful model responses by normalized request (never set on graded runs). */
+  cacheDir?: string;
   /** Most the run may spend, in USD (flash prices). */
   budgetUsd?: number;
   killFile?: string;
@@ -47,7 +50,15 @@ export interface GatewayCall {
   usage: Usage;
   costUsd: number;
   latencyMs: number;
+  cached?: boolean;
   error?: string;
+}
+
+interface CacheEntry {
+  status: 200;
+  stream: boolean;
+  response: string;
+  usage: Usage;
 }
 
 /** Flash prices per million tokens, as the harness catalogued them. */
@@ -154,6 +165,41 @@ export class LlmGateway {
     delete body.thinking;
     delete body.output_config;
 
+    const cacheKey = this.opts.cacheDir ? requestCacheKey(body) : undefined;
+    const cached = cacheKey ? await this.readCache(cacheKey) : undefined;
+    if (cached && cacheKey) {
+      const call: GatewayCall = {
+        at: new Date().toISOString(),
+        path,
+        askedModel,
+        model: this.model,
+        status: cached.status,
+        stream,
+        usage: cached.usage,
+        costUsd: 0,
+        latencyMs: 0,
+        cached: true,
+      };
+      if (stream) {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        res.end(cached.response);
+      } else {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(cached.response);
+      }
+      this.calls.push(call);
+      if (this.opts.logPath) {
+        await mkdir(dirname(this.opts.logPath), { recursive: true });
+        await appendFile(this.opts.logPath, `${JSON.stringify(call)}\n`);
+      }
+      if (this.opts.capturePath) {
+        await mkdir(dirname(this.opts.capturePath), { recursive: true });
+        await appendFile(this.opts.capturePath, `${JSON.stringify({ ...call, request: capturedRequest, response: cached.response })}\n`);
+      }
+      this.opts.onCall?.(call);
+      return;
+    }
+
     const estimate = this.estimate(bodyText, Number(body.max_tokens ?? 8_192));
     if (this.opts.budgetUsd !== undefined && this.spentUsd + estimate > this.opts.budgetUsd) {
       return this.json(res, 429, {
@@ -167,8 +213,15 @@ export class LlmGateway {
     let usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let error: string | undefined;
     let capturedResponse = "";
+    let capturedTruncated = false;
     const captureChunk = (text: string) => {
-      if (capturedResponse.length < 4 * 1024 * 1024) capturedResponse = (capturedResponse + text).slice(0, 4 * 1024 * 1024);
+      if (capturedResponse.length >= 4 * 1024 * 1024) {
+        capturedTruncated = true;
+        return;
+      }
+      const next = capturedResponse + text;
+      if (next.length > 4 * 1024 * 1024) capturedTruncated = true;
+      capturedResponse = next.slice(0, 4 * 1024 * 1024);
     };
     try {
       const response = await fetch(`${this.opts.baseUrl ?? "https://api.deepseek.com/anthropic"}/v1/messages`, {
@@ -202,12 +255,18 @@ export class LlmGateway {
           usage = parsed.usage;
           tail = parsed.tail;
         }
+        if (cacheKey && status === 200 && !capturedTruncated && capturedResponse !== "") {
+          await this.writeCache(cacheKey, { status: 200, stream, response: capturedResponse, usage });
+        }
         res.end();
       } else {
         const text = await response.text();
         captureChunk(text);
         const parsed = safeJson(text, undefined) as { usage?: RawUsage } | undefined;
         if (parsed?.usage) usage = normaliseUsage(parsed.usage);
+        if (cacheKey && status === 200 && !capturedTruncated && capturedResponse !== "") {
+          await this.writeCache(cacheKey, { status: 200, stream, response: capturedResponse, usage });
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(text);
       }
@@ -243,6 +302,40 @@ export class LlmGateway {
 
   get model(): string {
     return this.opts.model ?? "deepseek-flash";
+  }
+
+  private cacheFile(key: string): string | undefined {
+    return this.opts.cacheDir ? join(this.opts.cacheDir, `${key}.json`) : undefined;
+  }
+
+  private async readCache(key: string): Promise<CacheEntry | undefined> {
+    const file = this.cacheFile(key);
+    if (!file) return undefined;
+    try {
+      const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<CacheEntry>;
+      if (parsed.status !== 200 || typeof parsed.response !== "string" || parsed.response === "") return undefined;
+      return {
+        status: 200,
+        stream: parsed.stream === true,
+        response: parsed.response,
+        usage: parsed.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async writeCache(key: string, entry: CacheEntry): Promise<void> {
+    const file = this.cacheFile(key);
+    if (!file || !this.opts.cacheDir) return;
+    try {
+      await mkdir(this.opts.cacheDir, { recursive: true });
+      const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+      await writeFile(temp, JSON.stringify(entry));
+      await rename(temp, file);
+    } catch {
+      // A cache miss on the next call is harmless; never fail the serving path.
+    }
   }
 
   private estimate(bodyText: string, maxTokens: number): number {

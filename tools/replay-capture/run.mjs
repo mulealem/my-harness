@@ -237,6 +237,7 @@ const child = spawn(process.execPath, ["dist/src/main.js"], {
     PUBLIC_URL: `http://127.0.0.1:${frontPort}`,
     BUDGET_USD: process.env.BUDGET_USD ?? "10",
     DELIVER_DEADLINE_MS: process.env.DELIVER_DEADLINE_MS ?? "120000",
+    LLM_CACHE_DIR: process.env.LLM_CACHE_DIR ?? join(GENERIC, "run", "llm-cache"),
     TRANSPORT: "",
     RELAY_KEY: "",
   },
