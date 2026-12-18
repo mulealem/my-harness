@@ -71,7 +71,11 @@ export function unwrapRecord(raw: unknown, nestedKeys: string[] = ["ticket", "or
   for (const key of nestedKeys) {
     const nested = top[key];
     if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
-      Object.assign(out, nested as Record<string, unknown>);
+      for (const [field, value] of Object.entries(nested as Record<string, unknown>)) {
+        const current = out[field];
+        const topBlank = current === undefined || current === null || current === "";
+        if (topBlank && value !== undefined && value !== null && value !== "") out[field] = value;
+      }
     }
   }
   return out;
