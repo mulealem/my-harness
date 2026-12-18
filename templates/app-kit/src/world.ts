@@ -57,6 +57,26 @@ export function unwrapWorldAnswer(raw: unknown): unknown {
  * call; transient failures retried with backoff (every changing call carries
  * an idempotency_key from the caller, so a repeat is safe).
  */
+
+/**
+ * Merges a top-level tool answer with a nested domain object it wraps
+ * (for example {ticket: {id, order_id, text}, text: "..."}), so fields one
+ * level deeper are not seen as missing. Lists of records can be normalized
+ * one item at a time.
+ */
+export function unwrapRecord(raw: unknown, nestedKeys: string[] = ["ticket", "order", "payment", "item", "loan", "member", "customer", "record"]): Record<string, unknown> | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const top = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...top };
+  for (const key of nestedKeys) {
+    const nested = top[key];
+    if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
+      Object.assign(out, nested as Record<string, unknown>);
+    }
+  }
+  return out;
+}
+
 export class World {
   private client: Client | undefined;
 

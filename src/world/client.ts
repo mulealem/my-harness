@@ -58,8 +58,10 @@ function refusal(error: unknown): WorldError {
   if (typeof error === "string") return new WorldError(error, error);
   if (error !== null && typeof error === "object") {
     const e = error as { code?: unknown; error?: unknown; message?: unknown };
-    const code = String(e.code ?? e.error ?? "world_error");
-    const message = String(e.message ?? e.error ?? JSON.stringify(error));
+    const inner = e.error !== null && typeof e.error === "object" ? (e.error as { code?: unknown; message?: unknown }) : undefined;
+    const text = typeof e.error === "string" ? e.error : undefined;
+    const code = String(inner?.code ?? e.code ?? text ?? "world_error");
+    const message = String(inner?.message ?? e.message ?? text ?? JSON.stringify(error));
     return new WorldError(code, message);
   }
   return new WorldError("world_error", String(error ?? "the world refused"));
