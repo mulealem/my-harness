@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -28,7 +28,7 @@ export class Journal {
   async write(kind: string, key: string, value: unknown): Promise<void> {
     const path = this.path(kind, key);
     await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString("hex")}`;
     await writeFile(tmp, JSON.stringify(value, null, 2));
     await rename(tmp, path);
   }

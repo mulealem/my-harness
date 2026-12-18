@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { findMoneyMentions, moneyToMinor, parseMajorMoney } from "../templates/app-kit/src/money.js";
+import { Journal } from "../templates/app-kit/src/journal.js";
 import { readBoolean, readInteger, readString, unwrapRecord } from "../templates/app-kit/src/world.js";
 
 test("money helpers parse integer minor units, decimal major strings and customer text", () => {
@@ -44,4 +48,16 @@ test("unwrapRecord keeps real top-level fields when the nested record has blanks
   assert.equal(readString({ order_id: "O-1005" }, ["order_id", "orderId"]), "O-1005");
   assert.equal(readInteger({ amount: "500" }, ["amount"]), 500);
   assert.equal(readInteger({}, ["amount"]), undefined);
+});
+
+test("the kit journal writes concurrently to the same record without temp-file collisions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kit-journal-race-"));
+  try {
+    const journal = new Journal(dir);
+    await Promise.all(Array.from({ length: 40 }, (_, index) => journal.write("day", "2026-12-14-summary", { index })));
+    const stored = await journal.read<{ index: number }>("day", "2026-12-14-summary");
+    assert.equal(typeof stored?.index, "number");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

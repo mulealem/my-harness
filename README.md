@@ -23,7 +23,7 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 25 tests: unit + scripted end-to-end + change overlay/gate/deferred queue + replay cache, no network/keys (Docker for the kit test)
+npm test                      # 26 tests: unit + scripted end-to-end + change overlay/gate/deferred queue + replay cache, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)

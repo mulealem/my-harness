@@ -66,6 +66,7 @@ export async function buildIssues(opts: BuildOptions): Promise<BuildReport> {
       "- Deliver every behaviour in the issue as plain deterministic code, with tests that check the boundaries on both sides of every number.",
       "- Call the client's tools only as AGENTS.md lists them: exact tool names, exact fields, the units the tool states. The world refuses fields it does not list.",
       "- Make response parsing tolerant: explicit payload/response ids are used directly (even short forms like O-1005), optional flags default when absent, and a missing nonessential field never throws an HTTP 500. Never call an effect on a guess when a required fact is genuinely absent.",
+      "- Treat every default in mold/MOLD.md as binding. Move no label or money before a customer choice or approval is settled; implement rejection paths with the stated default status. Keep safety screening narrow (actual injury/danger/legal threat, not blisters or fit complaints), don't treat missing parts as altered, and prorate kit-part returns by the part's list-price share.",
       "- A delivery payload may carry only identifiers: read the rest through the tool AGENTS.md says returns it, and use its text as the customer's words before reading intent.",
       "- Run `npm run typecheck` and `npm test` and fix every failure. Never weaken or delete a test to make it pass.",
       "- Change only under src/ and test/ (and README.md if a statement there would become untrue).",

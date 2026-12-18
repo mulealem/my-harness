@@ -56,7 +56,19 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, version: config.version });
     if (req.method === "POST" && req.url === "/handle") {
       const request = HandleRequest.parse(JSON.parse((await body(req)).toString("utf8")));
-      return send(res, 200, await handleDelivery(request, deps));
+      try {
+        return send(res, 200, await handleDelivery(request, deps));
+      } catch (error) {
+        console.error(JSON.stringify({ event: "app_handle_error", error: String(error) }));
+        const fallback = {
+          request_id: request.request_id,
+          status: "handled",
+          served_by_version: config.version,
+          summary: "Internal error; no routine action was completed and the request is left for a person.",
+        };
+        await deps.journal.write("request", request.request_id, fallback).catch(() => undefined);
+        return send(res, 200, fallback);
+      }
     }
     if (req.method === "POST" && req.url === "/webhook") return webhook(req, res);
     send(res, 404, { error: `no route for ${req.method} ${req.url}` });
