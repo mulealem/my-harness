@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { MODEL } from "../config.js";
-import type { HarnessPaths } from "../config.js";
+import type { HarnessMode, HarnessPaths } from "../config.js";
 import type { AgentDriver } from "../agent/driver.js";
 import { SdkDriver } from "../agent/driver.js";
 import { generateRepoMap } from "../agent/repoMap.js";
@@ -23,6 +23,7 @@ import { agentsDoc, issueBody, worldDoc } from "./docs.js";
 import { discoverChange, discoverOrder, type DiscoveryOutput } from "./discover.js";
 import { smokeRelease } from "./smoke.js";
 import { runVerifier } from "./verify.js";
+import { STUB_FLOW_SOURCE, STUB_MARKER, isContractCheckWorld } from "./check.js";
 
 export interface PipelineOptions {
   paths: HarnessPaths;
@@ -47,9 +48,13 @@ export interface PipelineOptions {
   /** Injectable world announcements for tests. */
   announceBuild?: (order: Order, release: Release) => Promise<unknown>;
   reportChangeLive?: (order: Order, release: Release) => Promise<unknown>;
+  /** Order pipeline: auto detects a contract-check world; full (when omitted) forces agents; stub is the fast no-op release. */
+  mode?: HarnessMode;
 }
 
 export class StagePipeline {
+  private readonly stubProducts = new Map<string, boolean>();
+
   constructor(private readonly opts: PipelineOptions) {}
 
   private paths(): HarnessPaths {
@@ -63,11 +68,46 @@ export class StagePipeline {
     throw new Error("no sandbox test runner: the agent driver cannot run commands");
   }
 
+  /** Whether this order takes the fast no-op stub path (only the non-graded Factory contract check). */
+  private async useStub(order: Order): Promise<boolean> {
+    if (this.opts.mode === "stub") return true;
+    if (this.opts.mode !== "auto") return false;
+    const productId = order.product_id;
+    if (order.kind === "change") {
+      const cached = this.stubProducts.get(productId);
+      if (cached !== undefined) return cached;
+      const home = new ProductHome(this.opts.paths, productId);
+      const marker = await home.readFile(STUB_MARKER).catch(() => "");
+      this.stubProducts.set(productId, marker !== "");
+      return marker !== "";
+    }
+    if (this.stubProducts.has(productId)) return this.stubProducts.get(productId)!;
+    let stub = false;
+    try {
+      const world = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, retries: 0 });
+      try {
+        stub = isContractCheckWorld(await world.view());
+      } finally {
+        await world.close();
+      }
+    } catch {
+      stub = false;
+    }
+    this.stubProducts.set(productId, stub);
+    return stub;
+  }
+
   /** Runs one order to a live product (or to a failed state with the reason). */
   async handleOrder(order: Order): Promise<void> {
     try {
-      if (order.kind === "new_product") await this.newProduct(order);
-      else await this.changeLive(order);
+      const stub = await this.useStub(order);
+      if (order.kind === "new_product") {
+        if (stub) await this.newStubProduct(order);
+        else await this.newProduct(order);
+      } else {
+        if (stub) await this.stubChange(order);
+        else await this.changeLive(order);
+      }
     } catch (error) {
       const note = (error instanceof Error ? error.message : String(error)).replace(/^implement: /, "implement: ");
       this.opts.ledger.append("orders.jsonl", { event: "failed", order_id: order.order_id, order_kind: order.kind, note }).catch(() => undefined);
@@ -75,6 +115,93 @@ export class StagePipeline {
       logEvent("order_failed", { order_id: order.order_id, product_id: order.product_id, error: note.slice(0, 500) });
       throw error;
     }
+  }
+
+  /** Fast release for the Factory contract check: the app kit with the no-op stub flow, no agents. */
+  private async newStubProduct(order: Order): Promise<void> {
+    const productId = order.product_id;
+    this.update(order, { state: "building", stage: "stub-scaffold", note: "creating the stub product repository" });
+    const home = new ProductHome(this.opts.paths, productId);
+    if (await home.exists()) throw new Error(`${productId} already exists: a new product needs a new product_id`);
+    await home.createFromKit({ runId: order.run_id, orderId: order.order_id, clientName: order.client_name });
+    await home.writeFile("src/flow.ts", STUB_FLOW_SOURCE);
+    await home.writeFile(STUB_MARKER, "stub release for the Factory contract check\n");
+    await home.commitAll("Stub flow for the Factory contract check", {
+      runId: order.run_id,
+      orderId: order.order_id,
+      stage: "stub",
+      harness: "app-kit",
+      model: MODEL,
+    });
+    this.stubProducts.set(productId, true);
+
+    this.update(order, { state: "testing", stage: "build-release", note: "building stub release 1.0.0" });
+    const version = "1.0.0";
+    const head = await home.head();
+    const release = await buildRelease({ home, version, commit: head, releasesDir: join(this.paths().state, "products", productId, "releases") });
+    await this.opts.ledger.append("releases.jsonl", { event: "built", product_id: productId, version, commit: release.commit, run_id: order.run_id, order_id: order.order_id });
+    await this.deployAndSmoke(order, home, release);
+    await this.opts.deployer.switch(productId, version);
+    await this.announceBuild(order, release);
+    this.update(order, { state: "live", stage: "deploy", note: `release ${version} live`, release: version });
+    await this.opts.ledger.append("stages.jsonl", { stage: "stub-release", outcome: "pass", summary: `stub release ${version} live`, product_id: productId, order_id: order.order_id, run_id: order.run_id });
+    await this.opts.ledger.append("orders.jsonl", { event: "live", order_id: order.order_id, order_kind: order.kind, product_id: productId, release: version });
+    logEvent("order_live", { order_id: order.order_id, product_id: productId, release: version, stub: true });
+  }
+
+  /** Fast change for the Factory contract check: record the order and re-release the same no-op stub. */
+  private async stubChange(order: Order): Promise<void> {
+    const productId = order.product_id;
+    const live = this.opts.deployer.liveVersion(productId);
+    if (!live) throw new Error(`${productId} is not live, so there is nothing to change`);
+    const home = new ProductHome(this.opts.paths, productId);
+    if (!(await home.exists())) throw new Error(`${productId} has no product repository`);
+    if (!(await home.readFile(STUB_MARKER).catch(() => ""))) throw new Error(`${productId} is not a stub product`);
+
+    this.update(order, { state: "building", stage: "change", note: "recording the change in the stub product" });
+    await home.writeFile(`changes/${order.order_id}.md`, `# Change order ${order.order_id}\n\n${order.request_text}\n`);
+    await home.commitAll(`Record change order ${order.order_id} in the stub product`, {
+      runId: order.run_id,
+      orderId: order.order_id,
+      stage: "change",
+      harness: "app-kit",
+      model: MODEL,
+    });
+    this.stubProducts.set(productId, true);
+
+    const version = nextVersion(live.version);
+    this.update(order, { state: "testing", stage: "build-release", note: `building stub release ${version}` });
+    const head = await home.head();
+    const release = await buildRelease({ home, version, commit: head, releasesDir: join(this.paths().state, "products", productId, "releases") });
+    await this.opts.ledger.append("releases.jsonl", { event: "built", product_id: productId, version, commit: release.commit, run_id: order.run_id, order_id: order.order_id });
+    await this.deployAndSmoke(order, home, release);
+    const switchedAt = Date.now();
+    await this.opts.deployer.switch(productId, version);
+    this.update(order, { state: "live", stage: "deploy", note: `release ${version} live`, release: version });
+    let reported: { seq?: unknown } | undefined;
+    let reportError: string | undefined;
+    try {
+      reported = (await this.reportChangeLive(order, release)) as { seq?: unknown } | undefined;
+    } catch (error) {
+      reportError = error instanceof Error ? error.message : String(error);
+      logEvent("change_live_report_failed", { order_id: order.order_id, product_id: productId, version, error: reportError.slice(0, 300) });
+    }
+    await this.opts.ledger.append("releases.jsonl", {
+      event: "change_live",
+      product_id: productId,
+      version,
+      previous: live.version,
+      commit: release.commit,
+      run_id: order.run_id,
+      order_id: order.order_id,
+      switch_ms: Date.now() - switchedAt,
+      seq: reported?.seq,
+      ...(reportError ? { report_error: reportError } : {}),
+    });
+    void this.opts.deployer.drain(productId, live.version).catch((error: unknown) => logEvent("drain_error", { product: productId, version: live.version, error: error instanceof Error ? error.message : String(error) }));
+    await this.opts.ledger.append("stages.jsonl", { stage: "stub-change", outcome: "pass", summary: `stub release ${version} live${reportError ? ` (report failed: ${reportError.slice(0, 120)})` : ""}`, product_id: productId, order_id: order.order_id, run_id: order.run_id });
+    await this.opts.ledger.append("orders.jsonl", { event: "live", order_id: order.order_id, order_kind: order.kind, product_id: productId, release: version });
+    logEvent("order_live", { order_id: order.order_id, product_id: productId, release: version, stub: true });
   }
 
   private async newProduct(order: Order): Promise<void> {

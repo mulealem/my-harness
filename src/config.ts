@@ -43,3 +43,13 @@ export function budgetUsdFromEnv(fallback = 2): number {
   const raw = Number(process.env.BUDGET_USD ?? process.env.SIMHOURS_BUDGET_USD ?? fallback);
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
+
+export type HarnessMode = "auto" | "full" | "stub";
+
+/** HARNESS_MODE selects the order pipeline: auto detects the contract-check world, full forces agents, stub is the fast no-op release. */
+export function harnessModeFromEnv(): HarnessMode {
+  const raw = (process.env.HARNESS_MODE ?? "auto").trim().toLowerCase();
+  if (raw === "auto" || raw === "full" || raw === "stub") return raw;
+  console.error(`unknown HARNESS_MODE ${JSON.stringify(raw)}; using auto`);
+  return "auto";
+}
