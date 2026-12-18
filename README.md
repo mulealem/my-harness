@@ -23,7 +23,7 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 18 tests: unit + scripted end-to-end + change overlay/gate, no network/keys (Docker for the kit test)
+npm test                      # 22 tests: unit + scripted end-to-end + change overlay/gate/deferred queue, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)
@@ -47,19 +47,25 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    is dispatched by the **Relay adapter** (`src/relay/`) over `endpoint_inbox_next/ack/reply`:
    `call`, `health`, `webhook` (signed and forwarded to the live product `/webhook`) and `probe`.
 2. **Discovery** (`src/discovery/`): a Claude Agent SDK session on `deepseek-flash` (no filesystem
-   or shell tools; an in-process MCP server exposing `view`, `list_tools`, `ask_person` through the
-   harness). The harness enforces ≤60 questions, ≤500 characters, logs every exchange verbatim and
-   numbers it. The agent returns a structured reading (rules with citation numbers, facts, style,
-   channels, success measures, checklist coverage, defaults) via `outputFormat: json_schema`.
-   The harness rejects any citation that is not a real logged answer, any missing checklist
-   verdict, and any rule/fact with no supporting answer; uncovered areas go back for another round
-   of questions. A change order runs a change-reading agent (quotes must be the order's own words).
+   or shell tools; an in-process MCP server exposing `view`, `list_tools`, `ask_person`, and
+   read-only `read_client` for policy pages and practice-copy lookups). Before asking questions the
+   harness preloads the practice copy's `policy_list` / `policy_read` pages and authoritative
+   cutoffs, and records these observations in the mold as `api_notes` (including response field
+   shapes, money units and stale pages). The harness enforces ≤60 questions, ≤500 characters, a
+   per-person share, near-duplicate question rejection, logs every exchange verbatim and numbers
+   it, and warns when an answer repeats. The agent returns a structured reading (rules with
+   citation numbers, facts, api_notes, style, channels, success measures, checklist coverage,
+   defaults) via `outputFormat: json_schema`. The harness rejects any citation that is not a real
+   logged answer, any missing checklist verdict, and any rule/fact with no supporting answer;
+   uncovered areas go back for another round of questions. A change order runs a change-reading
+   agent (quotes must be the order's own words).
 3. **Scaffold** (`src/product/`, `templates/app-kit/`): a domain-free App Contract v1 kit — health /
    handle / webhook, durable journal with atomic `claim`, generic MCP world client with envelope
-   unwrapping and retries, reading-proxy client, `once()` exactly-once effect helper, placeholder
-   flow. The harness writes `mold/`, `WORLD.md`, `AGENTS.md` (project rules + the client's tools with
-   their exact fields + delivery facts + reply style) and `REPO_MAP.md` (exported signatures), and
-   commits them under its own identity with trailers.
+   unwrapping and retries, reading-proxy client, `once()` exactly-once effect helper, money parsing
+   helpers (`moneyToMinor` for integer minor units and decimal strings, `findMoneyMentions`), and
+   placeholder flow. The harness writes `mold/`, `WORLD.md`, `AGENTS.md` (project rules + the
+   client's tools with their exact fields + delivery facts + api observations + reply style) and
+   `REPO_MAP.md` (exported signatures), and commits them under its own identity with trailers.
 4. **Architect** (`src/stages/architect.ts`): a read-only SDK session (`Read/Glob/Grep`, structured
    output) plans small issues in dependency order, one responsibility each, with behaviours and
    tests. The harness validates every rule is delivered and every file is one a builder may change,
@@ -76,15 +82,18 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    tools plus only `npm test`/`npm run typecheck`/`node --test` Bash) judges every rule of the mold
    against the code and returns structured verdicts and problems. Problems become issues for the
    builder (bounded rounds).
-7. **Live change overlay**: when a change order is accepted, post-change deliveries for that product
-   wait at the traffic channel (pre-change virtual time keeps flowing). The change-reading agent may
-   return a runtime directive (an `after_tool` hook for an extra action on the client's systems).
-   The harness-owned world gate sits between every live product and the client's world: on a
-   successful tool call it applies active directives immediately to the real product's call, so the
-   changed rule takes effect without waiting for a full rebuild. When the verified next version is
-   built and switched live, directives are cleared and the new version owns the rule. Changes that
-   alter policy logic (amounts, windows, thresholds, wording) have no directive and are delivered by
-   the rebuilt version as before.
+7. **Live change overlay and deferred queue**: when a change order is accepted, post-change
+   deliveries for that product are kept off the superseded version (pre-change virtual time keeps
+   flowing). The change-reading agent may return a runtime directive (an `after_tool` hook for an
+   extra action on the client's systems). The harness-owned world gate sits between every live
+   product and the client's world: on a successful tool call it applies active directives
+   immediately to the real product's call, so the changed rule takes effect without waiting for a
+   full rebuild. When the verified next version is built and switched live, directives are cleared
+   and the new version owns the rule. Changes that alter policy logic (amounts, windows,
+   thresholds, wording) have no directive: after a short hold they answer `deferred`, are queued,
+   and are replayed on the new version once it is live, so old policy never decides them. Policy
+   changes use a focused single-issue builder path (no new architect round) and verify only the
+   changed rules.
 8. **Release, deploy, change** (`src/product/release.ts`, `src/deploy/`, `src/traffic/`): a release
    is a commit (`git archive`, linked dependencies, `tsc`). A contract smoke test runs before
    traffic: `/health` ok, `/handle` answers a valid response for a sparse delivery, a repeated

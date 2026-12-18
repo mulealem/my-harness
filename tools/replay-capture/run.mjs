@@ -115,6 +115,16 @@ function answerFromCapture(tool, args) {
     consumed.set(key, (consumed.get(key) ?? 0) + 1);
     return queue[index];
   }
+  // Harness control calls carry values that legitimately change between runs
+  // (release webhook_url, commit_sha, fresh tokens), so match them by order id.
+  if (["mark_build_complete", "report_change_live"].includes(tool) && typeof args?.order_id === "string") {
+    const sameOrder = (byTool.get(tool) ?? []).filter((call) => call.args?.order_id === args.order_id);
+    const sameVersion = sameOrder.filter(
+      (call) => args.version === undefined || call.args?.version === args.version || call.args?.release?.version === args.version,
+    );
+    const match = sameVersion[0] ?? sameOrder[0];
+    if (match) return match;
+  }
   if (tool === "ask_person" && typeof args?.persona_id === "string" && typeof args?.question === "string") {
     const asked = words(args.question);
     let best;

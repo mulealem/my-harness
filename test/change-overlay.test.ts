@@ -108,6 +108,52 @@ test("deliveries at or after a change's virtual time wait for changeActive, whil
   }
 });
 
+test("post-change deliveries are deferred and queued while a policy change builds, then replayed on the new version", async () => {
+  let version = "1.0.0";
+  const seen: { version: string; request_id: string }[] = [];
+  const product = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { request_id: string };
+      seen.push({ version, request_id: body.request_id });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ request_id: body.request_id, status: "handled", served_by_version: version, summary: `served ${body.request_id} by ${version}` }));
+    });
+  });
+  await new Promise<void>((resolve) => product.listen(0, "127.0.0.1", () => resolve()));
+  const address = product.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const channel = new TrafficChannel({
+    target: () => ({ version, baseUrl: `http://127.0.0.1:${port}`, inFlight: 0 }),
+    deadlineMs: 5_000,
+    changeHoldMs: 40,
+  });
+  try {
+    channel.beginChange("p1", "2026-03-10T09:00:00Z");
+    const before = await channel.deliver({ product_id: "p1", request_id: "old", kind: "ticket.created", virtual_now: "2026-03-10T08:00:00Z", payload: {} });
+    assert.equal(before.status, "handled");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].version, "1.0.0");
+
+    const deferred = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
+    assert.equal(deferred.status, "deferred");
+    assert.equal(seen.length, 1, "the old version must not decide a post-change delivery while the change builds");
+
+    version = "1.1.0";
+    await channel.changeActive("p1");
+    assert.equal(seen.length, 2);
+    assert.deepEqual(seen[1], { version: "1.1.0", request_id: "post-1" });
+    const final = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
+    assert.equal(final.status, "handled");
+    assert.equal(final.served_by_version, "1.1.0");
+    assert.match(String(final.summary), /served post-1 by 1\.1\.0/);
+  } finally {
+    await channel.changeActive("p1");
+    await new Promise<void>((resolve) => product.close(() => resolve()));
+  }
+});
+
 test("validateChange accepts a runtime directive only when its tools and arguments fit the client's world", () => {
   const mold: Mold = {
     version: 1,

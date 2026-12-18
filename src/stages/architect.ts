@@ -112,6 +112,7 @@ export async function runArchitect(opts: ArchitectOptions): Promise<Plan> {
     "",
     "FACTS FROM DISCOVERY",
     ...(opts.mold.facts.length ? opts.mold.facts.map((fact) => `- ${fact}`) : ["- (none)"]),
+    ...(opts.mold.api_notes?.length ? ["", "API OBSERVATIONS FROM DISCOVERY (response shapes, money units, stale policy pages)", ...opts.mold.api_notes.map((note) => `- ${note}`)] : []),
     "",
     "THE CLIENT'S SYSTEMS (names and descriptions; exact fields are in AGENTS.md)",
     ...opts.world.tools.map((toolInfo) => `- ${toolInfo.name}: ${toolInfo.description}`),

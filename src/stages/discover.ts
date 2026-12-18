@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { runChangeAgent, runDiscoveryAgent } from "../discovery/agent.js";
+import { DISCOVERY_READ_TOOLS, runChangeAgent, runDiscoveryAgent, type ReadClientTool } from "../discovery/agent.js";
 import { Conversation } from "../discovery/conversation.js";
 import { applyMoldChanges, buildMold } from "../discovery/spec.js";
 import type { ChangeExtraction, Exchange, Mold, WorldSpec, WorldToolInfo } from "../discovery/types.js";
@@ -36,10 +36,82 @@ async function openWorld(order: Order, ledgerDir?: string): Promise<{ client: Wo
   };
 }
 
+function readOnlyTool(client: WorldClient): ReadClientTool {
+  return async (tool, args) => {
+    if (!(DISCOVERY_READ_TOOLS as readonly string[]).includes(tool)) {
+      throw new Error(`${tool} is not a read-only discovery tool`);
+    }
+    return client.callTool(tool, args);
+  };
+}
+
+function pageIdsFrom(raw: unknown): string[] {
+  const out: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.trim() !== "" && !out.includes(value.trim())) out.push(value.trim());
+  };
+  const visit = (value: unknown, depth = 0) => {
+    if (depth > 4 || value === null || value === undefined) return;
+    if (typeof value === "string") return add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string") add(item);
+        else if (item && typeof item === "object") {
+          const record = item as Record<string, unknown>;
+          add(record.id ?? record.page_id ?? record.pageId ?? record.slug);
+        }
+      }
+      return;
+    }
+    if (typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      for (const key of ["pages", "items", "results", "data", "page_ids", "pageIds", "ids"]) {
+        if (key in record) visit(record[key], depth + 1);
+      }
+      if (typeof record.id === "string" && ("title" in record || "updated" in record || "body" in record)) add(record.id);
+      if (typeof record.page_id === "string") add(record.page_id);
+      if (typeof record.pageId === "string") add(record.pageId);
+    }
+  };
+  visit(raw);
+  return out;
+}
+
+/** Reads authoritative public policy pages and cutoffs from the practice copy before the agent starts. */
+async function preloadReads(spec: WorldSpec, readTool: ReadClientTool): Promise<{ tool: string; result: unknown }[]> {
+  const names = new Set(spec.tools.map((tool) => tool.name));
+  const reads: { tool: string; result: unknown }[] = [];
+  if (names.has("kitchen_get_cutoffs")) {
+    try {
+      reads.push({ tool: "kitchen_get_cutoffs", result: await readTool("kitchen_get_cutoffs", {}) });
+    } catch (error) {
+      reads.push({ tool: "kitchen_get_cutoffs", result: { error: error instanceof Error ? error.message : String(error) } });
+    }
+  }
+  if (names.has("policy_list") && names.has("policy_read")) {
+    try {
+      const listed = await readTool("policy_list", {});
+      reads.push({ tool: "policy_list", result: listed });
+      for (const pageId of pageIdsFrom(listed).slice(0, 10)) {
+        try {
+          reads.push({ tool: "policy_read", result: await readTool("policy_read", { page_id: pageId }) });
+        } catch (error) {
+          reads.push({ tool: `policy_read(${pageId})`, result: { error: error instanceof Error ? error.message : String(error) } });
+        }
+      }
+    } catch (error) {
+      reads.push({ tool: "policy_list", result: { error: error instanceof Error ? error.message : String(error) } });
+    }
+  }
+  return reads;
+}
+
 /** Fresh discovery: the SDK discovery agent talks to the client's people; returns the mold and world spec. */
 export async function discoverOrder(input: { order: Order; productId: string; conversationsDir: string; gatewayUrl: string; gatewayToken: string; ledgerDir?: string }): Promise<DiscoveryOutput> {
   const { client, spec } = await openWorld(input.order, input.ledgerDir);
   try {
+    const readTool = readOnlyTool(client);
+    const preloadedReads = await preloadReads(spec, readTool);
     const file = join(input.conversationsDir, `${input.order.order_id}.jsonl`);
     const conversation = await Conversation.open(file, client, spec.people);
     const extraction = await runDiscoveryAgent({
@@ -47,6 +119,8 @@ export async function discoverOrder(input: { order: Order; productId: string; co
       view: spec,
       tools: spec.tools,
       conversation,
+      readTool,
+      preloadedReads,
       gatewayUrl: input.gatewayUrl,
       gatewayToken: input.gatewayToken,
     });
@@ -76,6 +150,7 @@ export async function discoverChange(input: {
       view: spec,
       tools: spec.tools,
       conversation,
+      readTool: readOnlyTool(client),
       gatewayUrl: input.gatewayUrl,
       gatewayToken: input.gatewayToken,
     });

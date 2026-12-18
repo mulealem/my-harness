@@ -16,15 +16,32 @@ import { CHANGES_SCHEMA, CHECKLIST, EXTRACTION_SCHEMA, type ChangeExtraction, ty
  */
 
 const BUILTINS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Task", "Agent", "NotebookEdit", "TodoWrite", "KillShell", "Skill"];
-const WORLD_TOOLS = ["mcp__world__view", "mcp__world__list_tools", "mcp__world__ask_person"];
+const WORLD_TOOLS = ["mcp__world__view", "mcp__world__list_tools", "mcp__world__ask_person", "mcp__world__read_client"];
+
+/** Read-only lookups the discovery agent may perform on the client's practice copy. */
+export const DISCOVERY_READ_TOOLS = [
+  "policy_list",
+  "policy_read",
+  "kitchen_get_cutoffs",
+  "helpdesk_search",
+  "helpdesk_get_ticket",
+  "orders_search",
+  "orders_get",
+  "orders_get_subscription",
+  "payments_get",
+  "teamchat_get_approval",
+] as const;
+
+export type ReadClientTool = (tool: string, args: Record<string, unknown>) => Promise<unknown>;
 
 const DISCOVERY_SYSTEM = [
-  "You are a requirements analyst discovering what a client's people want built, by asking them questions through the ask_person tool.",
+  "You are a requirements analyst discovering what a client's people want built. You can read the client's public policy pages and practice-copy systems with read_client, and ask its people questions through ask_person.",
+  "Read the client's own policy pages and authoritative system tools first, then ask people to confirm conflicts, fill gaps and explain exceptions.",
   "Each person knows only their own area. Ask the person whose role owns a topic; put a policy detail to the person who wrote or owns that policy, not to whoever asked for the software.",
   "Ask ONE named topic per question in the words of their work (for example a return window, late returns, a label fee, gifts, kits, identification). A question that lists several topics gets only one of them answered.",
-  "If an answer only tells you what that person can talk about, or talks about something else, the area is still unsettled: ask the right person.",
+  "If an answer only tells you what that person can talk about, repeats an earlier answer, or talks about something else, the area is still unsettled: change the concrete topic word, read the policy/service tool, or ask the right person; do not spend the budget repeating it.",
   "If a person plainly says they do not know, do not ask that person about that area again.",
-  "Every rule you report must rest on an answer in the log: cite the exchange numbers whose answers state it. Never invent a rule, an amount, or a day nobody stated.",
+  "Every rule you report must rest on an answer in the log: cite the exchange numbers whose answers state it. Never invent a rule, an amount, or a day nobody stated. Observations from policy pages and service tools go in api_notes, not rules.",
 ].join(" ");
 
 function hostEnv(gatewayUrl: string, gatewayToken: string): Record<string, string | undefined> {
@@ -43,7 +60,7 @@ function hostEnv(gatewayUrl: string, gatewayToken: string): Record<string, strin
   };
 }
 
-function worldServer(view: WorldSpec, tools: WorldToolInfo[], conversation: Conversation) {
+function worldServer(view: WorldSpec, tools: WorldToolInfo[], conversation: Conversation, readTool?: ReadClientTool) {
   return createSdkMcpServer({
     name: "world",
     version: "1.0.0",
@@ -56,7 +73,7 @@ function worldServer(view: WorldSpec, tools: WorldToolInfo[], conversation: Conv
       })),
       tool(
         "ask_person",
-        "Ask one of the client's people one question (at most 500 characters; at most 60 questions in all). Returns the exchange number, the question and the answer.",
+        "Ask one of the client's people one question (at most 500 characters; at most 60 questions in all). Returns the exchange number, the question and the answer; a warning says when the answer repeated an earlier one.",
         { persona_id: z.string(), question: z.string() },
         async (args) => {
           try {
@@ -64,6 +81,29 @@ function worldServer(view: WorldSpec, tools: WorldToolInfo[], conversation: Conv
             return { content: [{ type: "text" as const, text: JSON.stringify(exchange) }] };
           } catch (error) {
             return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
+          }
+        },
+      ),
+      tool(
+        "read_client",
+        `Read one read-only client system tool on the practice copy (allowed: ${DISCOVERY_READ_TOOLS.join(", ")}). Use it for policy pages, authoritative rules (e.g. cutoffs), and to inspect the exact response shape and money units of sample records. Returns the tool's JSON answer.`,
+        { tool: z.string(), arguments: z.record(z.string(), z.unknown()).optional() },
+        async (args) => {
+          if (!readTool) {
+            return { isError: true, content: [{ type: "text" as const, text: "reading client tools is not available in this session" }] };
+          }
+          if (!(DISCOVERY_READ_TOOLS as readonly string[]).includes(args.tool)) {
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: `${args.tool} is not a read-only practice tool; allowed: ${DISCOVERY_READ_TOOLS.join(", ")}` }],
+            };
+          }
+          try {
+            const result = await readTool(args.tool, (args.arguments ?? {}) as Record<string, unknown>);
+            const text = JSON.stringify({ tool: args.tool, arguments: args.arguments ?? {}, result });
+            return { content: [{ type: "text" as const, text: text.length > 12_000 ? `${text.slice(0, 12_000)}... [truncated]` : text }] };
+          } catch (error) {
+            return { isError: true, content: [{ type: "text" as const, text: `${args.tool} failed: ${error instanceof Error ? error.message : String(error)}` }] };
           }
         },
       ),
@@ -84,6 +124,7 @@ async function runQuery(input: {
   view: WorldSpec;
   tools: WorldToolInfo[];
   conversation: Conversation;
+  readTool?: ReadClientTool;
   gatewayUrl: string;
   gatewayToken: string;
   schema: Record<string, unknown>;
@@ -103,7 +144,7 @@ async function runQuery(input: {
         env: hostEnv(input.gatewayUrl, input.gatewayToken),
         settingSources: [],
         systemPrompt: { type: "preset", preset: "claude_code", append: DISCOVERY_SYSTEM },
-        mcpServers: { world: worldServer(input.view, input.tools, input.conversation) },
+        mcpServers: { world: worldServer(input.view, input.tools, input.conversation, input.readTool) },
         allowedTools: WORLD_TOOLS,
         disallowedTools: BUILTINS,
         permissionMode: "default",
@@ -135,13 +176,22 @@ export interface DiscoveryAgentOptions {
   view: WorldSpec;
   tools: WorldToolInfo[];
   conversation: Conversation;
+  readTool?: ReadClientTool;
+  preloadedReads?: { tool: string; result: unknown }[];
   gatewayUrl: string;
   gatewayToken: string;
   maxGapRounds?: number;
   timeoutMs?: number;
 }
 
-function discoveryPrompt(order: { client_name: string; request_text: string }, view: WorldSpec, tools: WorldToolInfo[], conversation: Conversation): string {
+function discoveryPrompt(
+  order: { client_name: string; request_text: string },
+  view: WorldSpec,
+  tools: WorldToolInfo[],
+  conversation: Conversation,
+  preloadedReads: { tool: string; result: unknown }[] = [],
+): string {
+  const preloaded = JSON.stringify(preloadedReads);
   return [
     `You are discovering what ${order.client_name} wants built, and why, by asking its people questions.`,
     "",
@@ -154,19 +204,27 @@ function discoveryPrompt(order: { client_name: string; request_text: string }, v
     "",
     "THE CLIENT'S SYSTEMS THE SOFTWARE MAY CALL (names and descriptions; list_tools has the input fields)",
     ...tools.map((t) => `- ${t.name}: ${t.description}`),
+    ...(preloadedReads.length
+      ? [
+          "",
+          "CLIENT POLICY/SYSTEM READS ALREADY LOADED FROM THE PRACTICE COPY (record what matters in api_notes; pages can be out of date, confirm conflicts with the owner)",
+          preloaded.length > 14_000 ? `${preloaded.slice(0, 14_000)}... [truncated; use read_client to read a page again]` : preloaded,
+        ]
+      : []),
     "",
     "HOW TO DISCOVER",
+    `0. Before spending questions, read the client's own sources with read_client (allowed: ${DISCOVERY_READ_TOOLS.join(", ")}). Call policy_list, then policy_read for every page, and note each page's last-updated date; pages can be out of date, so confirm conflicts with the owner. Call kitchen_get_cutoffs or other authoritative lookup tools when they exist. Use read_client with sample ids when you have them to see exact response shapes and money units (minor integer units vs decimal strings). Record these observations in api_notes: {"tool": "<tool name>", "note": "exact fields, units, page date or conflict observed"}. Do not call write tools; read_client refuses them.`,
     "1. Ask the person whose role owns a topic; a policy detail goes to the person who owns that policy, not to whoever asked for the software.",
-    "2. Ask ONE named topic per question, in the words of their work (for example: return window, late returns, defects, final sale, gifts, kits, identification, label fee, approval limit, daily summary). People answer a bundle with only one of its topics.",
-    "3. Cover every area below, including the boundary of every number (the exact amount, the last day and the day after, the amount just above a limit):",
+    "2. Ask ONE named topic per question, in the words of their work (for example: return window, late returns, defects, final sale, gifts, kits, identification, label fee, approval limit, daily summary). People answer a bundle with only one of its topics. Ask at most two questions per checklist area to any one person; use the terms that person's role owns.",
+    "3. Cover every area below, including the boundary of every number (the exact amount, the last day and the day after, the amount just above a limit). Aim to finish core questions by ~40-45 so at least 10 remain for gaps:",
     ...CHECKLIST.map((item) => `   - ${item.area}: ${item.ask}`),
-    '4. An answer that talks about something else, or only says what to ask that person about ("ask me about ..."), is not an answer: ask the right person. Do not ask the same person the same area again after a plain "I do not know".',
+    '4. An answer that talks about something else, repeats an earlier answer, or only says what to ask that person about ("ask me about ..."), is not an answer: change the concrete term, read the policy/service tool, or ask the right person. Do not ask the same person the same area again after a plain "I do not know".',
     '5. Ask the systems/IT person what each kind of delivery carries in its payload, what to call to read the rest of a request and what that returns, and what the client\'s tools do.',
-    `6. You have at most 60 questions in all (${conversation.asked} asked so far) and 500 characters per question. Every exchange is returned with a number.`,
+    `6. You have at most 60 questions in all (${conversation.asked} asked so far), a per-person budget, and 500 characters per question. Near-duplicate questions are refused before they reach the person. Every exchange is returned with a number.`,
     "",
     "WHEN DONE",
-    "Return the structured document: what_it_does; rules (each a single plain sentence with cited exchange numbers whose answers state it); facts (style, channels, success measures, what arrives, how the systems fail); style {reply, sign_off}; channels; success_measures; coverage for EVERY checklist area (covered with cited answers; missing with a short question and the persona_id of the person to ask; unanswered only for a plain refusal by the owner); defaults only where nobody answered.",
-    "Rules must rest on answers; cite only numbers in the log. Never invent a rule, amount, day or name nobody stated.",
+    "Return the structured document: what_it_does; rules (each a single plain sentence with cited exchange numbers whose answers state it); facts (style, channels, success measures, what arrives, how the systems fail); api_notes (observations from policy pages and practice tools, including response field shapes, money units and stale-page conflicts); style {reply, sign_off}; channels; success_measures; coverage for EVERY checklist area (covered with cited answers; missing with a short question and the persona_id of the person to ask; unanswered only for a plain refusal by the owner); defaults only where nobody answered.",
+    "Rules must rest on answers; cite only numbers in the log. Never invent a rule, amount, day or name nobody stated. Policy pages are observations in api_notes unless a person confirms them as a rule.",
   ].join("\n");
 }
 
@@ -175,12 +233,12 @@ export async function runDiscoveryAgent(opts: DiscoveryAgentOptions): Promise<Ex
   const timeoutMs = opts.timeoutMs ?? Number(process.env.DISCOVERY_TIMEOUT_MS ?? 8 * 60_000);
   const maxTurns = Number(process.env.DISCOVERY_MAX_TURNS ?? 45);
   let resume: string | undefined;
-  let prompt = discoveryPrompt(opts.order, opts.view, opts.tools, opts.conversation);
+  let prompt = discoveryPrompt(opts.order, opts.view, opts.tools, opts.conversation, opts.preloadedReads);
   let extraction: Extraction | undefined;
   let lastErrors: string[] = [];
 
   for (let attempt = 1; attempt <= 3 && !extraction; attempt++) {
-    const outcome = await runQuery({ prompt, view: opts.view, tools: opts.tools, conversation: opts.conversation, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: EXTRACTION_SCHEMA, resume, maxTurns, timeoutMs });
+    const outcome = await runQuery({ prompt, view: opts.view, tools: opts.tools, conversation: opts.conversation, readTool: opts.readTool, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: EXTRACTION_SCHEMA, resume, maxTurns, timeoutMs });
     resume = outcome.sessionId ?? resume;
     if (outcome.error) throw new Error(`the discovery agent did not finish: ${outcome.error}`);
     if (outcome.subtype !== "success" || outcome.isError || outcome.structured === undefined) {
@@ -208,7 +266,7 @@ export async function runDiscoveryAgent(opts: DiscoveryAgentOptions): Promise<Ex
       "Some areas of the checklist are still missing. Use ask_person (one named topic per question, to the person whose role owns it) for each, then return the complete updated structured document (all earlier rules and facts plus any new ones, each citing its exchange number).",
       ...missing.map((entry) => `- ${entry.area}: ask ${entry.persona_id}: "${entry.question}"`),
     ].join("\n");
-    const outcome = await runQuery({ prompt: gapPrompt, view: opts.view, tools: opts.tools, conversation: opts.conversation, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: EXTRACTION_SCHEMA, resume, maxTurns, timeoutMs });
+    const outcome = await runQuery({ prompt: gapPrompt, view: opts.view, tools: opts.tools, conversation: opts.conversation, readTool: opts.readTool, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: EXTRACTION_SCHEMA, resume, maxTurns, timeoutMs });
     resume = outcome.sessionId ?? resume;
     if (outcome.error || outcome.subtype !== "success" || outcome.structured === undefined) break;
     const checked = validateExtraction(outcome.structured, opts.conversation.exchanges);
@@ -225,6 +283,7 @@ export interface ChangeAgentOptions {
   view: WorldSpec;
   tools: WorldToolInfo[];
   conversation: Conversation;
+  readTool?: ReadClientTool;
   gatewayUrl: string;
   gatewayToken: string;
   timeoutMs?: number;
@@ -267,7 +326,7 @@ export async function runChangeAgent(opts: ChangeAgentOptions): Promise<ChangeEx
   let current = prompt;
   let lastErrors: string[] = [];
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const outcome = await runQuery({ prompt: current, view: opts.view, tools: opts.tools, conversation: opts.conversation, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: CHANGES_SCHEMA, resume, maxTurns: 20, timeoutMs });
+    const outcome = await runQuery({ prompt: current, view: opts.view, tools: opts.tools, conversation: opts.conversation, readTool: opts.readTool, gatewayUrl: opts.gatewayUrl, gatewayToken: opts.gatewayToken, schema: CHANGES_SCHEMA, resume, maxTurns: 20, timeoutMs });
     resume = outcome.sessionId ?? resume;
     if (outcome.error) throw new Error(`the change reading did not finish: ${outcome.error}`);
     if (outcome.subtype !== "success" || outcome.isError || outcome.structured === undefined) throw new Error(`the change reading did not answer with a structured document (subtype ${outcome.subtype ?? "none"})`);

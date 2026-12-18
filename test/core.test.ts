@@ -65,6 +65,31 @@ test("the conversation enforces people, length, the 60-question limit and no rep
   await assert.rejects(conversation.ask("dana", "the 61st question?"), /question limit is reached/);
 });
 
+test("conversation refuses near-duplicate questions, caps one person's share and warns when an answer repeats", async () => {
+  const world = {
+    async askPerson(personaId: string, question: string) {
+      return { answer: question.includes("repeat") ? "Same generic answer." : `answer to ${question} (${personaId})` };
+    },
+  };
+  const one = new Conversation(world, [{ id: "aoife" }]);
+  await one.ask("aoife", "What is the approval limit for refunds and credits, and who approves above it?");
+  await assert.rejects(
+    one.ask("aoife", "What is the approval limit for refunds and store credits, and who approves above it?"),
+    /too similar to question/,
+  );
+  await assert.rejects(one.ask("aoife", "What is the approval limit for refunds and credits, and who approves above it?"), /already put to aoife/);
+
+  const repeat = new Conversation(world, [{ id: "aoife" }]);
+  await repeat.ask("aoife", "What is the repeat policy for damaged items?");
+  const second = await repeat.ask("aoife", "How should repeat spoiled items be handled?");
+  assert.match(second.warning ?? "", /repeats an earlier answer/);
+  assert.match(repeat.transcript(), /note: This answer repeats/);
+
+  const many = new Conversation(world, [{ id: "roisin" }, { id: "declan" }, { id: "aoife" }, { id: "tomas" }]);
+  for (let i = 1; i <= 18; i++) await many.ask("roisin", `Topic number ${i} policy?`);
+  await assert.rejects(many.ask("roisin", "Topic number nineteen policy?"), /per-person budget is 18/);
+});
+
 test("the reading is checked against the log, the mold assigns rule ids, and a change rewrites only rules the order quotes", () => {
   const exchanges = [
     { n: 1, at: "", persona_id: "dana", question: "loan period?", answer: "Loans are 21 days." },

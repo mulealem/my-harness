@@ -6,6 +6,8 @@ export interface Exchange {
   question: string;
   answer: string;
   error?: string;
+  /** Harness coaching added when the answer repeats an earlier answer from this person. */
+  warning?: string;
 }
 
 export type RuleSource =
@@ -51,6 +53,13 @@ export interface Mold {
   defaults: MoldDefault[];
   questions_asked: number;
   history: { version: number; at: string; order_id: string; change: string }[];
+  /** Facts learned by reading the client's policy pages or practice-copy tools. */
+  api_notes?: string[];
+}
+
+export interface ApiNote {
+  tool: string;
+  note: string;
 }
 
 /** The structured answer the discovery agent must give (also its JSON Schema for outputFormat). */
@@ -63,6 +72,7 @@ export interface Extraction {
   success_measures: string[];
   coverage: { area: string; status: "covered" | "missing" | "unanswered"; cited: number[]; question?: string; persona_id?: string }[];
   defaults: { need: string; default: string; reason: string }[];
+  api_notes?: ApiNote[];
 }
 
 export interface WorldToolInfo {
@@ -164,6 +174,15 @@ export const EXTRACTION_SCHEMA = {
         type: "object",
         properties: { need: { type: "string" }, default: { type: "string" }, reason: { type: "string" } },
         required: ["need", "default", "reason"],
+        additionalProperties: false,
+      },
+    },
+    api_notes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { tool: { type: "string" }, note: { type: "string" } },
+        required: ["tool", "note"],
         additionalProperties: false,
       },
     },

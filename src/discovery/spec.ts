@@ -20,6 +20,7 @@ export const ExtractionSchema = z.object({
     }),
   ),
   defaults: z.array(z.object({ need: z.string(), default: z.string(), reason: z.string() })),
+  api_notes: z.array(z.object({ tool: z.string().min(1), note: z.string().min(1) })).optional(),
 });
 
 function validAnswer(exchanges: Exchange[], n: number): Exchange | undefined {
@@ -94,6 +95,7 @@ export function buildMold(input: { order_id: string; product_id: string; client:
     defaults: extraction.defaults,
     questions_asked: Math.max(0, ...exchanges.map((exchange) => exchange.n)),
     history: [],
+    ...(extraction.api_notes?.length ? { api_notes: extraction.api_notes.map((note) => `${note.tool}: ${note.note}`) } : {}),
   };
 }
 
@@ -194,6 +196,7 @@ export function renderMold(mold: Mold): string {
     "## Facts",
     "",
     ...(mold.facts.length ? mold.facts.map((fact) => `- ${fact}`) : ["None."]),
+    ...(mold.api_notes?.length ? ["", "## API observations (from policy pages and practice-copy tools)", "", ...mold.api_notes.map((note) => `- ${note}`)] : []),
     "",
     "## Style",
     "",

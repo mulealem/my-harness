@@ -13,40 +13,76 @@ export interface TrafficDeps {
   ledger?: Ledger;
   /** How long one delivery may take at the product. */
   deadlineMs?: number;
+  /** How long a post-change delivery waits for a runtime directive before it is deferred and queued. */
+  changeHoldMs?: number;
+}
+
+interface PendingChange {
+  effectiveVirtualNow: string;
+  ready: Promise<void>;
+  release: () => void;
+  /** Post-change deliveries that timed out of the short hold and must run once the change is active. */
+  queued: Map<string, DeliverInput>;
+}
+
+function waitFor(promise: Promise<void>, ms: number): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    }, ms);
+    void promise.then(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }
 
 /**
  * Sends each delivery to the live version of a product, once per request_id:
  * a repeat returns the first answer and reaches no product. Every answer is
  * recorded with the version that served it.
+ *
+ * Around a change order, deliveries at or after the change's virtual time are
+ * kept off the superseded version. They wait briefly for a runtime directive
+ * (or a fast switch); if the change is still building, they are answered
+ * `deferred` immediately and queued, then replayed once the change is active
+ * (on the old version with directives, or on the new version after switch).
  */
 export class TrafficChannel {
   private readonly results = new Map<string, DeliverOutput>();
   private readonly pending = new Map<string, Promise<DeliverOutput>>();
-  private readonly changes = new Map<string, { effectiveVirtualNow: string; ready: Promise<void>; release: () => void }>();
+  private readonly changes = new Map<string, PendingChange>();
 
   constructor(private readonly deps: TrafficDeps) {}
 
-  /**
-   * A change order has been accepted for a product. Deliveries whose virtual
-   * time is at or after the change's virtual time wait until changeActive()
-   * releases them, so they are never decided under the superseded rule set.
-   */
+  /** A change order has been accepted for a product. */
   beginChange(productId: string, effectiveVirtualNow: string): void {
     if (this.changes.has(productId)) return;
     let release!: () => void;
     const ready = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.changes.set(productId, { effectiveVirtualNow, ready, release });
+    this.changes.set(productId, { effectiveVirtualNow, ready, release, queued: new Map() });
   }
 
-  /** The changed behavior is active (or the change failed): let held deliveries proceed. */
-  changeActive(productId: string): void {
-    const pending = this.changes.get(productId);
-    if (!pending) return;
+  /**
+   * The changed behavior is active (or the change failed): release held
+   * deliveries and replay any deferred ones against the current live target.
+   */
+  changeActive(productId: string): Promise<void> {
+    const change = this.changes.get(productId);
+    if (!change) return Promise.resolve();
     this.changes.delete(productId);
-    pending.release();
+    change.release();
+    const queued = [...change.queued.values()];
+    if (queued.length === 0) return Promise.resolve();
+    return this.replayQueued(queued);
   }
 
   deliver(raw: DeliverInput): Promise<DeliverOutput> {
@@ -61,24 +97,7 @@ export class TrafficChannel {
         this.results.set(key, result);
         this.pending.delete(key);
         if (this.results.size > 20_000) this.results.delete(this.results.keys().next().value as string);
-        await this.deps.ledger?.append("deliveries.jsonl", {
-          request_id: input.request_id,
-          product_id: input.product_id,
-          kind: input.kind,
-          virtual_now: input.virtual_now,
-          received_at: new Date().toISOString(),
-          status: result.status,
-          served_by_version: result.served_by_version,
-          summary: result.summary,
-        });
-        await this.deps.ledger?.append("delivery_payloads.jsonl", {
-          request_id: input.request_id,
-          product_id: input.product_id,
-          kind: input.kind,
-          virtual_now: input.virtual_now,
-          payload: input.payload,
-          result,
-        });
+        await this.record(input, result);
         return result;
       },
       (error: unknown) => {
@@ -95,15 +114,24 @@ export class TrafficChannel {
     const started = Date.now();
     const change = this.changes.get(input.product_id);
     if (change && input.virtual_now >= change.effectiveVirtualNow) {
-      const remaining = Math.max(0, deadline - (Date.now() - started));
-      await Promise.race([
-        change.ready,
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, remaining);
-          void change.ready.finally(() => clearTimeout(timer));
-        }),
-      ]);
+      const holdMs = Math.min(this.deps.changeHoldMs ?? 12_000, Math.max(0, deadline - 200));
+      const released = await waitFor(change.ready, holdMs);
+      if (!released && this.changes.get(input.product_id) === change) {
+        const key = `${input.product_id}\u0000${input.request_id}`;
+        change.queued.set(key, input);
+        const target = this.deps.target(input.product_id);
+        return {
+          request_id: input.request_id,
+          status: "deferred",
+          ...(target ? { served_by_version: target.version } : {}),
+          summary: "Change in progress; this delivery is queued for the version that will serve the change.",
+        };
+      }
     }
+    return this.forwardNow(input, deadline, started);
+  }
+
+  private async forwardNow(input: DeliverInput, deadline = this.deps.deadlineMs ?? 60_000, started = Date.now()): Promise<DeliverOutput> {
     const target = this.deps.target(input.product_id);
     if (!target) {
       return { request_id: input.request_id, status: "rejected", summary: `no live version of ${input.product_id}` };
@@ -151,5 +179,37 @@ export class TrafficChannel {
     } finally {
       target.inFlight = Math.max(0, target.inFlight - 1);
     }
+  }
+
+  private async replayQueued(queued: DeliverInput[]): Promise<void> {
+    for (const input of queued) {
+      const key = `${input.product_id}\u0000${input.request_id}`;
+      const result = await this.forwardNow(input);
+      this.results.set(key, result);
+      await this.record(input, result, true);
+    }
+  }
+
+  private async record(input: DeliverInput, result: DeliverOutput, replayed = false): Promise<void> {
+    await this.deps.ledger?.append("deliveries.jsonl", {
+      request_id: input.request_id,
+      product_id: input.product_id,
+      kind: input.kind,
+      virtual_now: input.virtual_now,
+      received_at: new Date().toISOString(),
+      ...(replayed ? { replayed: true } : {}),
+      status: result.status,
+      served_by_version: result.served_by_version,
+      summary: result.summary,
+    });
+    await this.deps.ledger?.append("delivery_payloads.jsonl", {
+      request_id: input.request_id,
+      product_id: input.product_id,
+      kind: input.kind,
+      virtual_now: input.virtual_now,
+      payload: input.payload,
+      ...(replayed ? { replayed: true } : {}),
+      result,
+    });
   }
 }

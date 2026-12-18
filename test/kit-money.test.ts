@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import { strict as assert } from "node:assert";
+import { findMoneyMentions, moneyToMinor, parseMajorMoney } from "../templates/app-kit/src/money.js";
+import { unwrapRecord } from "../templates/app-kit/src/world.js";
+
+test("money helpers parse integer minor units, decimal major strings and customer text", () => {
+  assert.equal(moneyToMinor(5900), 5900);
+  assert.equal(moneyToMinor("5900"), 5900);
+  assert.equal(moneyToMinor("12.50"), 1250);
+  assert.equal(moneyToMinor(12.5), 1250);
+  assert.equal(moneyToMinor("€20.00"), 2000);
+  assert.equal(moneyToMinor("12.50", "major"), 1250);
+  assert.equal(moneyToMinor("5900", "minor"), 5900);
+  assert.equal(moneyToMinor("12.50", "minor"), undefined);
+  assert.equal(moneyToMinor(12.5, "minor"), undefined);
+  assert.equal(parseMajorMoney("$5"), 500);
+  assert.equal(moneyToMinor("not money"), undefined);
+  assert.equal(moneyToMinor(0), undefined);
+
+  const mentions = findMoneyMentions("Refund 5.00 on order A-2, 3 x 12.50, sent 2026-03-09");
+  assert.deepEqual(mentions.map((mention) => mention.minor), [500, 1250]);
+});
+
+test("unwrapRecord keeps real top-level fields when the nested record has blanks, and fills missing fields from it", () => {
+  const merged = unwrapRecord(
+    {
+      text: "Please send my next box to my new address.",
+      ticket: { id: "LR-1", customer: "cust-LR1", order_id: "LRO-1", kind: "address", text: "", status: "open" },
+    },
+    ["ticket", "order"],
+  )!;
+  assert.equal(merged.text, "Please send my next box to my new address.");
+  assert.equal(merged.id, "LR-1");
+  assert.equal(merged.order_id, "LRO-1");
+  assert.equal(merged.customer, "cust-LR1");
+
+  const order = unwrapRecord({ order: { tz: "Europe/Dublin", total: 2237, customer: "cust-LR1" } }, ["order"])!;
+  assert.equal(order.tz, "Europe/Dublin");
+  assert.equal(order.total, 2237);
+  assert.equal(order.customer, "cust-LR1");
+});

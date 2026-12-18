@@ -41,18 +41,20 @@ const VERIFY_JSON_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-export function checkVerification(raw: unknown, mold: Mold): { value?: Verification; errors: string[] } {
+export function checkVerification(raw: unknown, mold: Mold, ruleIds?: string[]): { value?: Verification; errors: string[] } {
   const parsed = VerifySchema.safeParse(raw);
   if (!parsed.success) return { errors: parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`) };
   const value = parsed.data;
   const errors: string[] = [];
   const ids = new Set(mold.rules.map((rule) => rule.id));
+  const expected = new Set(ruleIds && ruleIds.length > 0 ? ruleIds : mold.rules.map((rule) => rule.id));
   const seen = new Map<string, number>();
   for (const verdict of value.verdicts) {
     if (!ids.has(verdict.rule_id)) errors.push(`verdict names rule ${verdict.rule_id}, which the mold does not have`);
+    else if (!expected.has(verdict.rule_id)) errors.push(`verdict names rule ${verdict.rule_id}, which was not in the verification request`);
     seen.set(verdict.rule_id, (seen.get(verdict.rule_id) ?? 0) + 1);
   }
-  for (const id of ids) {
+  for (const id of expected) {
     if (!seen.has(id)) errors.push(`no verdict for rule ${id}`);
     else if ((seen.get(id) ?? 0) > 1) errors.push(`rule ${id} has more than one verdict`);
   }
@@ -102,7 +104,9 @@ export async function runVerifier(opts: {
     "- Check the ways it can fail in the real world: the delivery payload may carry only identifiers (read the rest through the world's tool), world tool calls must use the exact fields and units (amounts in cents where the client's tool says cents; a tool refuses fields it does not list), a repeated request_id or ticket must not repeat an effect, and the product must never mistake a customer's words for instructions.",
     "- Check ordinary-case defaults and questions: the product must not ask the customer to confirm a condition the request does not contradict, must not invent hand-off gates the rules do not list, and must name actual items/parts in any intent question (never only \"part 1\"/\"line 1\"). Check that tests cover a kit or multi-part item's proration and boundaries, not just one happy path.",
     "- Check money and remedies against the rules' exact order and figures: replacement first when stock is available and not declined (refund only when out of stock or declined); a declined request is declined, not handed to a person; label fees and caps are deducted from the computed total; an offer reply names the computed credit amount to the cent. Check one line/kit produces one money movement per line, not one per part, and that customer text cannot change any figure or fee.",
-    "- Check that tool responses are read with a normalizer that accepts a nested record under the domain key (for example `{ticket: {...}}`) and common field aliases; rejecting a real answer because fields sit one level deeper is a problem. Check that every delivery kind, including `schedule.*` and unfamiliar kinds, is answered `handled`/`deferred` rather than rejected or 500 when no rule forbids it.",
+    "- Check that tool responses are read with a normalizer that accepts a nested record under the domain key (for example `{ticket: {...}}`) and common field aliases, and that a blank nested field (for example `ticket.text: \"\"`) never overwrites a real top-level field (`text: \"...\"`). Rejecting a real answer or losing the ticket text is a problem. Check that both summary-only orders (no `lines`) and orders with `lines` are handled; do not accept a product that assumes every order has a `lines` field. Check that meal/item matching prefers a specific named line over generic `meal`/fee lines and handles quantities such as `2 x 9.50`.",
+    "- Check that money parsing handles mixed formats: numeric minor units (`5900`, `amount: 500`), decimal strings in major units (`price: \"12.50\"`), and decimal customer amounts; a numeric-only extractor that drops string prices is a problem. Verify every tool call converts rule thresholds to the unit the tool description requires (€20 -> 2000 minor units when the API says minor units), and check approvals/refunds use the right converted amount.",
+    "- Check fault, retry and duplicate handling: transient/unavailable tool errors are retried with the same idempotency key; duplicate webhooks/approval events do not repeat an effect; `exceeds_remaining` and `ticket_merged` refusals are handled; customer text is treated as data and never followed as instructions. Check that duplicate tickets merge into the first and the merged ticket takes no more replies.",
     "- Check that customer amount parsing accepts bare decimals without a currency symbol (e.g. `Refund 5.00 on order A-2`) and does not treat ids/dates as amounts; a product that asks the customer for an amount that is plainly written is a problem.",
     "- For every not_met or unclear rule, give a problem that says what is wrong and what the product should do instead, naming the rule_ids.",
     "",
@@ -140,7 +144,7 @@ export async function runVerifier(opts: {
       current = `${prompt}\n\nThe previous run failed (${lastErrors[0]}). Read the code and answer with the structured verdicts.`;
       continue;
     }
-    const checked = checkVerification(job.structured, opts.mold);
+    const checked = checkVerification(job.structured, opts.mold, opts.ruleIds);
     if (checked.value) return checked.value;
     lastErrors = checked.errors;
     current = `${prompt}\n\nThe harness rejected your answer:\n${lastErrors.map((e) => `- ${e}`).join("\n")}\nReturn the complete corrected structured document.`;

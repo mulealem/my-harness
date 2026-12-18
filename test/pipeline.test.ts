@@ -145,20 +145,21 @@ test("scripted end-to-end: discover -> plan -> build with harness test gate -> v
   const deployer = new Deployer(paths);
   const traffic = new TrafficChannel({ target: (productId) => deployer.target(productId), ledger });
   let builderCalls = 0;
+  let architectCalls = 0;
 
   const driver = new ScriptedDriver(async (job: AgentJob) => {
     const dir = job.productDir!;
     if (job.role === "architect") {
+      architectCalls++;
       const change = job.prompt.includes("CHANGE to the product");
       return successResult({ structured: change ? CHANGE_PLAN : PLAN, text: "planned" });
     }
     if (job.role === "verifier") {
+      const expected = [...job.prompt.matchAll(/^- (R\d+) \[/gm)].map((match) => match[1]);
+      const ruleIds = expected.length > 0 ? expected : ["R1", "R2"];
       return successResult({
         structured: {
-          verdicts: [
-            { rule_id: "R1", status: "met", evidence: "src/flow.ts: handleDelivery" },
-            { rule_id: "R2", status: "met", evidence: "src/flow.ts: handleDelivery" },
-          ],
+          verdicts: ruleIds.map((rule_id) => ({ rule_id, status: "met", evidence: "src/flow.ts: handleDelivery" })),
           problems: [],
         },
         text: "all met",
@@ -166,7 +167,7 @@ test("scripted end-to-end: discover -> plan -> build with harness test gate -> v
     }
     if (job.role === "builder") {
       builderCalls++;
-      const change = job.prompt.includes("CHANGE-TWICE");
+      const change = job.prompt.includes("CHANGE-TWICE") || job.prompt.includes("Change order");
       const summary = change ? "renewed twice" : "renewed";
       await writeFile(join(dir, "src", "flow.ts"), change ? FLOW_V2 : FLOW_V1);
       await writeFile(join(dir, "test", "flow.test.ts"), flowTest(summary));
@@ -239,6 +240,7 @@ test("scripted end-to-end: discover -> plan -> build with harness test gate -> v
     const changed = orders.get("maple-change-1")!;
     assert.equal(changed.state, "live");
     assert.equal(changed.release, "1.1.0");
+    assert.equal(architectCalls, 1, "a change uses the focused builder issue, not another architect round");
     assert.equal(deployer.liveVersion("maple-order-1")?.version, "1.1.0");
     const second = await traffic.deliver({ product_id: "maple-order-1", request_id: "r-2", kind: "loan.request", virtual_now: "2026-12-14T11:00:00Z", payload: { loan_id: "L-2" } });
     assert.equal(second.status, "handled");
