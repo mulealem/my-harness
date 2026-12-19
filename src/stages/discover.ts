@@ -15,6 +15,15 @@ export interface DiscoveryOutput {
 
 async function openWorld(order: Order, ledgerDir?: string): Promise<{ client: WorldClient; spec: WorldSpec }> {
   const log = worldLogger(ledgerDir, "discovery");
+  // A malformed or synthetic placeholder world URL (for example the platform's
+  // check-order_id probe) cannot become valid by waiting: fail at once instead
+  // of holding the contract check or order for half a minute.
+  try {
+    const url = new URL(order.world.mcp_url);
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Invalid URL");
+  } catch {
+    throw new Error("Invalid URL");
+  }
   // The client's MCP can be briefly unavailable at the start of a run. Open it
   // with a bounded retry loop instead of failing the whole order on the first
   // transient error (the run clock and world tokens are already counting down).

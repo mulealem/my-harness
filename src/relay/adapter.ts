@@ -203,11 +203,23 @@ export class RelayAdapter {
       args.output = body.output ?? {};
     }
     await capture(this.opts.ledgerDir, "simhours_items.jsonl", { direction: "out", reply: args });
-    try {
-      await this.connection!.call("endpoint_reply", args);
-    } catch (error) {
-      this.record({ event: "relay_reply_error", message_id: messageId, error: error instanceof Error ? error.message : String(error) });
+    // A reply lost to a brief relay/nginx hiccup becomes an endpoint_timeout on
+    // Sim Hours. Retry transient failures a few times with backoff.
+    const delays = [250, 600, 1_200, 2_000];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        await this.connection!.call("endpoint_reply", args);
+        return;
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        const transient = /fetch failed|500|502|503|504|service_unavailable|internal|server is busy|timed?\s*out|econn|socket hang up/i.test(message);
+        if (!transient || attempt === delays.length) break;
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
     }
+    this.record({ event: "relay_reply_error", message_id: messageId, error: lastError instanceof Error ? lastError.message : String(lastError) });
   }
 
   private async dispatch(kind: string, item: RelayItem): Promise<unknown> {
