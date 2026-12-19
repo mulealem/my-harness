@@ -15,25 +15,42 @@ export interface DiscoveryOutput {
 
 async function openWorld(order: Order, ledgerDir?: string): Promise<{ client: WorldClient; spec: WorldSpec }> {
   const log = worldLogger(ledgerDir, "discovery");
-  const client = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, ...(log ? { log } : {}) });
-  const view = await client.view();
-  const listed = await client.listTools();
-  const tools: WorldToolInfo[] = listed.map((tool) => ({
-    name: tool.name,
-    description: tool.description ?? "",
-    input_schema: (tool.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
-  }));
-  return {
-    client,
-    spec: {
-      client: view.client,
-      brief: view.brief,
-      virtual_now: view.virtualNow,
-      ...(view.phase ? { phase: view.phase } : {}),
-      people: view.people,
-      tools,
-    },
-  };
+  // The client's MCP can be briefly unavailable at the start of a run. Open it
+  // with a bounded retry loop instead of failing the whole order on the first
+  // transient error (the run clock and world tokens are already counting down).
+  const delays = [1_000, 2_000, 4_000, 8_000, 12_000];
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    const client = new WorldClient({ url: order.world.mcp_url, token: order.world.factory_token, retries: 0, timeoutMs: 15_000, ...(log ? { log } : {}) });
+    try {
+      const view = await client.view();
+      const listed = await client.listTools();
+      const tools: WorldToolInfo[] = listed.map((tool) => ({
+        name: tool.name,
+        description: tool.description ?? "",
+        input_schema: (tool.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
+      }));
+      return {
+        client,
+        spec: {
+          client: view.client,
+          brief: view.brief,
+          virtual_now: view.virtualNow,
+          ...(view.phase ? { phase: view.phase } : {}),
+          people: view.people,
+          tools,
+        },
+      };
+    } catch (error) {
+      await client.close().catch(() => undefined);
+      lastError = error;
+      if (attempt === delays.length) break;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({ event: "discovery_world_retry", attempt: attempt + 1, in_ms: delays[attempt], error: message.slice(0, 300) }));
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 function readOnlyTool(client: WorldClient): ReadClientTool {

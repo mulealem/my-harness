@@ -13,7 +13,7 @@ export interface TrafficDeps {
   ledger?: Ledger;
   /** How long one delivery may take at the product. */
   deadlineMs?: number;
-  /** How long a post-change delivery waits for a runtime directive before it is deferred and queued. */
+  /** Longest a post-change delivery waits for the new version before it is answered by the current live one. */
   changeHoldMs?: number;
 }
 
@@ -21,8 +21,6 @@ interface PendingChange {
   effectiveVirtualNow: string;
   ready: Promise<void>;
   release: () => void;
-  /** Post-change deliveries that timed out of the short hold and must run once the change is active. */
-  queued: Map<string, DeliverInput>;
 }
 
 function waitFor(promise: Promise<void>, ms: number): Promise<boolean> {
@@ -48,11 +46,12 @@ function waitFor(promise: Promise<void>, ms: number): Promise<boolean> {
  * a repeat returns the first answer and reaches no product. Every answer is
  * recorded with the version that served it.
  *
- * Around a change order, deliveries at or after the change's virtual time are
- * kept off the superseded version. They wait briefly for a runtime directive
- * (or a fast switch); if the change is still building, they are answered
- * `deferred` immediately and queued, then replayed once the change is active
- * (on the old version with directives, or on the new version after switch).
+ * A change order is built in the background while deliveries keep flowing.
+ * A delivery at or after the change's virtual time waits briefly for the new
+ * version (bounded well inside Sim Hours' one-minute deadline); if the build is
+ * still running it is answered by the current live version rather than
+ * returned as `deferred`, because Sim Hours does not redeliver a deferred
+ * answer and counts it as the final outcome.
  */
 export class TrafficChannel {
   private readonly results = new Map<string, DeliverOutput>();
@@ -68,21 +67,16 @@ export class TrafficChannel {
     const ready = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.changes.set(productId, { effectiveVirtualNow, ready, release, queued: new Map() });
+    this.changes.set(productId, { effectiveVirtualNow, ready, release });
   }
 
-  /**
-   * The changed behavior is active (or the change failed): release held
-   * deliveries and replay any deferred ones against the current live target.
-   */
+  /** The changed behavior is live (or the change failed): release held deliveries to the current live target. */
   changeActive(productId: string): Promise<void> {
     const change = this.changes.get(productId);
     if (!change) return Promise.resolve();
     this.changes.delete(productId);
     change.release();
-    const queued = [...change.queued.values()];
-    if (queued.length === 0) return Promise.resolve();
-    return this.replayQueued(queued);
+    return Promise.resolve();
   }
 
   deliver(raw: DeliverInput): Promise<DeliverOutput> {
@@ -114,19 +108,12 @@ export class TrafficChannel {
     const started = Date.now();
     const change = this.changes.get(input.product_id);
     if (change && input.virtual_now >= change.effectiveVirtualNow) {
-      const holdMs = Math.min(this.deps.changeHoldMs ?? 12_000, Math.max(0, deadline - 200));
-      const released = await waitFor(change.ready, holdMs);
-      if (!released && this.changes.get(input.product_id) === change) {
-        const key = `${input.product_id}\u0000${input.request_id}`;
-        change.queued.set(key, input);
-        const target = this.deps.target(input.product_id);
-        return {
-          request_id: input.request_id,
-          status: "deferred",
-          ...(target ? { served_by_version: target.version } : {}),
-          summary: "Change in progress; this delivery is queued for the version that will serve the change.",
-        };
-      }
+      // Leave at least 15 s of the delivery deadline for the product decision
+      // and relay reply; if the new version is not live by then, answer with
+      // the current live version rather than deferring.
+      const reserve = Math.min(15_000, Math.max(2_000, Math.floor(deadline * 0.25)));
+      const holdMs = Math.min(this.deps.changeHoldMs ?? 40_000, Math.max(0, deadline - reserve));
+      await waitFor(change.ready, holdMs);
     }
     return this.forwardNow(input, deadline, started);
   }
@@ -178,16 +165,6 @@ export class TrafficChannel {
       };
     } finally {
       target.inFlight = Math.max(0, target.inFlight - 1);
-    }
-  }
-
-  private async replayQueued(queued: DeliverInput[]): Promise<void> {
-    for (const input of queued) {
-      const result = await this.forwardNow(input);
-      // Keep the first (deferred) answer in the idempotency cache: a repeat of
-      // the same request_id must return the same answer. The final outcome is
-      // recorded in the ledger and in the product's own journal.
-      await this.record(input, result, true);
     }
   }
 

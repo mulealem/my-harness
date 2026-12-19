@@ -23,7 +23,7 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 26 tests: unit + scripted end-to-end + change overlay/gate/deferred queue + replay cache, no network/keys (Docker for the kit test)
+npm test                      # 27 tests: unit + scripted end-to-end + change overlay/gate + replay cache, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)
@@ -82,18 +82,19 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    tools plus only `npm test`/`npm run typecheck`/`node --test` Bash) judges every rule of the mold
    against the code and returns structured verdicts and problems. Problems become issues for the
    builder (bounded rounds).
-7. **Live change overlay and deferred queue**: when a change order is accepted, post-change
-   deliveries for that product are kept off the superseded version (pre-change virtual time keeps
-   flowing). The change-reading agent may return a runtime directive (an `after_tool` hook for an
+7. **Live change overlay and bounded wait**: when a change order is accepted, post-change
+   deliveries for that product wait a bounded spell (default 40s, never taking the last 15s of the
+   one-minute delivery deadline) for the change to become active, then are answered by whichever
+   version is live. They are never returned as `deferred` and never queued for internal replay:
+   Sim Hours does not redeliver a deferred answer, so it would count that as the final (wrong)
+   outcome. The change-reading agent may return a runtime directive (an `after_tool` hook for an
    extra action on the client's systems). The harness-owned world gate sits between every live
    product and the client's world: on a successful tool call it applies active directives
    immediately to the real product's call, so the changed rule takes effect without waiting for a
    full rebuild. When the verified next version is built and switched live, directives are cleared
-   and the new version owns the rule. Changes that alter policy logic (amounts, windows,
-   thresholds, wording) have no directive: after a short hold they answer `deferred`, are queued,
-   and are replayed on the new version once it is live, so old policy never decides them. Policy
-   changes use a focused single-issue builder path (no new architect round) and verify only the
-   changed rules.
+   and the new version owns the rule. Policy changes use a focused single-issue builder path (no
+   new architect round) and verify only the changed rules. Relay `deliver` items run up to 8 at a
+   time so several Sim Hours drivers are not serialized behind one delivery.
 8. **Release, deploy, change** (`src/product/release.ts`, `src/deploy/`, `src/traffic/`): a release
    is a commit (`git archive`, linked dependencies, `tsc`). A contract smoke test runs before
    traffic: `/health` ok, `/handle` answers a valid response for a sparse delivery, a repeated
@@ -102,7 +103,11 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    sends each delivery to the live target once and records the serving version. New products call
    `mark_build_complete`; change orders build `1.x.0`, start beside the old version, switch, call
    `report_change_live` (only `order_id`, `version`, `commit_sha`, `endpoints`), and drain the old
-   version behind it.
+   version behind it. The world gate makes one bounded upstream attempt (6s, no fail-fast circuit);
+   the app-kit `World` client owns a ~40s retry budget for transient errors (`world_unavailable`,
+   timeouts, 5xx) with the caller's idempotency key, while business refusals and expired tokens stop
+   immediately. Transient discovery/order failures are retried automatically with backoff and an
+   existing product repository is resumed instead of rebuilding from scratch.
 
 ## Capture and local replay
 

@@ -117,6 +117,7 @@ export class RelayAdapter {
     this.connection = await RelayConnection.connect(this.opts);
     logEvent("relay_listening", { relay_url: this.opts.url, tools: this.connection.tools() });
     const wait = Math.max(0, Math.min(25, this.opts.waitSeconds ?? 20));
+    const deliveries = new Set<Promise<void>>();
     let inflight: Promise<unknown> | undefined;
     const startPoll = () => {
       inflight = this.connection!.call("endpoint_inbox_next", { wait_s: wait });
@@ -139,8 +140,24 @@ export class RelayAdapter {
         continue;
       }
       startPoll(); // keep the next poll waiting while this item is worked on
-      for (const item of extractItems(polled)) await this.handleItem(item);
+      for (const item of extractItems(polled)) await this.handlePaced(item, deliveries);
     }
+    await Promise.allSettled([...deliveries]);
+  }
+
+  /** Deliveries run concurrently (Sim Hours has up to several drivers in flight) up to a small cap; control items stay sequential. */
+  private async handlePaced(item: RelayItem, deliveries: Set<Promise<void>>): Promise<void> {
+    if (!isDeliverItem(item)) {
+      await this.handleItem(item);
+      return;
+    }
+    const limit = Math.max(1, Number(process.env.RELAY_DELIVER_CONCURRENCY ?? 8));
+    while (deliveries.size >= limit) await Promise.race(deliveries);
+    const task = this.handleItem(item).catch((error: unknown) => {
+      this.record({ event: "relay_deliver_error", error: error instanceof Error ? error.message : String(error) });
+    });
+    const tracked = task.finally(() => deliveries.delete(tracked));
+    deliveries.add(tracked);
   }
 
   stop(): void {
@@ -277,6 +294,16 @@ export class RelayAdapter {
       }
     }
     return this.opts.frontdoor.describe();
+  }
+}
+
+function isDeliverItem(item: RelayItem): boolean {
+  const kind = String(item.kind ?? item.item_kind ?? "").toLowerCase();
+  if (kind !== "call") return false;
+  try {
+    return extractCall(item).tool === "deliver";
+  } catch {
+    return false;
   }
 }
 

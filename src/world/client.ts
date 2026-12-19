@@ -78,6 +78,7 @@ export interface WorldView {
 
 export class WorldClient {
   private client: Client | undefined;
+  private connecting: Promise<Client> | undefined;
 
   constructor(
     private readonly opts: {
@@ -203,12 +204,24 @@ export class WorldClient {
 
   private async session(): Promise<Client> {
     if (this.client) return this.client;
-    const client = new Client({ name: "trp-sdk-harness", version: "0.1.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(this.opts.url), { requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } } }),
-      { timeout: this.opts.timeoutMs ?? 30_000 },
-    );
-    this.client = client;
-    return client;
+    if (this.connecting) return this.connecting;
+    const connecting = (async () => {
+      const client = new Client({ name: "trp-sdk-harness", version: "0.1.0" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(this.opts.url), { requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } } }),
+        { timeout: this.opts.timeoutMs ?? 30_000 },
+      );
+      this.client = client;
+      return client;
+    })();
+    this.connecting = connecting;
+    try {
+      return await connecting;
+    } catch (error) {
+      this.client = undefined;
+      throw error;
+    } finally {
+      if (this.connecting === connecting) this.connecting = undefined;
+    }
   }
 }

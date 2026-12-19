@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findMoneyMentions, moneyToMinor, parseMajorMoney } from "../templates/app-kit/src/money.js";
 import { Journal } from "../templates/app-kit/src/journal.js";
-import { readBoolean, readInteger, readString, unwrapRecord } from "../templates/app-kit/src/world.js";
+import { isTransientWorldError, readBoolean, readInteger, readString, unwrapRecord, WorldError } from "../templates/app-kit/src/world.js";
 
 test("money helpers parse integer minor units, decimal major strings and customer text", () => {
   assert.equal(moneyToMinor(5900), 5900);
@@ -60,4 +60,15 @@ test("the kit journal writes concurrently to the same record without temp-file c
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("world transient classification retries brownouts but not business refusals or expired tokens", () => {
+  assert.equal(isTransientWorldError(new WorldError("world_unavailable", "the client's world did not answer recently; retry shortly")), true);
+  assert.equal(isTransientWorldError(new WorldError("service_unavailable", "server is busy")), true);
+  assert.equal(isTransientWorldError(new WorldError("tool_error", "the call failed; try again or ask an operator")), true);
+  assert.equal(isTransientWorldError(new WorldError("timeout", "MCP error -32001: Request timed out")), true);
+  assert.equal(isTransientWorldError(new WorldError("unauthenticated", "the run token is expired, revoked or invalid")), false);
+  assert.equal(isTransientWorldError(new WorldError("channel_unknown", "channel_unknown")), false);
+  assert.equal(isTransientWorldError(new WorldError("exceeds_remaining", "exceeds_remaining")), false);
+  assert.equal(isTransientWorldError(new WorldError("ticket_merged", "ticket_merged")), false);
 });

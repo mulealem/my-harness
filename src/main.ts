@@ -89,6 +89,22 @@ const http = await startFrontdoorHttp({
 
 logEvent("pipeline", { kind: "claude-agent-sdk", model: MODEL, budget_usd: budgetUsd, intent_url: intent.url, frontdoor_url: http.url, home: paths.root, relay: relayMode, ...(process.env.LLM_CACHE_DIR ? { llm_cache: process.env.LLM_CACHE_DIR } : {}) });
 
+// Optional rescue mode: re-run an order that failed locally on a transient harness error while the SimHours run is still open.
+if (process.env.RESUME_ORDER_ID) {
+  const resumeId = process.env.RESUME_ORDER_ID;
+  const resume = orders.get(resumeId);
+  if (!resume) logEvent("resume_skipped", { order_id: resumeId, reason: "unknown order" });
+  else {
+    orders.update(resumeId, { state: "queued", stage: "resume", note: "resuming after a transient harness error" });
+    logEvent("resume_order", { order_id: resumeId, product_id: resume.product_id, kind: resume.kind });
+    setImmediate(() => {
+      void Promise.resolve(pipeline.handleOrder(orders.get(resumeId)!, { resume: true })).catch((error: unknown) => {
+        logEvent("resume_failed", { order_id: resumeId, error: error instanceof Error ? error.message : String(error) });
+      });
+    });
+  }
+}
+
 let relay: RelayAdapter | undefined;
 if (relayMode) {
   const relayKey = process.env.RELAY_KEY;

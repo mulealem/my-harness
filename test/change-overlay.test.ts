@@ -79,46 +79,62 @@ test("the world gate forwards real product calls and runs a change directive aft
   }
 });
 
-test("deliveries at or after a change's virtual time wait for changeActive, while earlier deliveries proceed", async () => {
-  let hits = 0;
-  const product = createServer((_req, res) => {
-    hits++;
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ request_id: "x", status: "handled", served_by_version: "1.0.0", summary: "ok" }));
-  });
-  await new Promise<void>((resolve) => product.listen(0, "127.0.0.1", () => resolve()));
-  const address = product.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  const channel = new TrafficChannel({ target: () => ({ version: "1.0.0", baseUrl: `http://127.0.0.1:${port}`, inFlight: 0 }), deadlineMs: 5_000 });
-  try {
-    channel.beginChange("check-order-1", "2026-01-05T09:02:30Z");
-    const held = channel.deliver({ product_id: "check-order-1", request_id: "CK-2", kind: "ticket.created", virtual_now: "2026-01-05T09:03:00Z", payload: {} });
-    await delay(80);
-    assert.equal(hits, 0, "post-change delivery must wait while the change is being applied");
-    const earlier = await channel.deliver({ product_id: "check-order-1", request_id: "CK-0", kind: "ticket.created", virtual_now: "2026-01-05T09:02:00Z", payload: {} });
-    assert.equal(earlier.status, "handled");
-    assert.equal(hits, 1, "pre-change delivery proceeds on the old version");
-    channel.changeActive("check-order-1");
-    const result = await held;
-    assert.equal(result.status, "handled");
-    assert.equal(hits, 2);
-  } finally {
-    channel.changeActive("check-order-1");
-    await new Promise<void>((resolve) => product.close(() => resolve()));
-  }
-});
-
-test("post-change deliveries are deferred and queued while a policy change builds, then replayed on the new version", async () => {
+test("deliveries at or after a change's virtual time wait briefly for changeActive, while earlier deliveries proceed", async () => {
   let version = "1.0.0";
-  const seen: { version: string; request_id: string }[] = [];
+  const hits: { request_id: string; version: string }[] = [];
   const product = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
     req.on("end", () => {
       const body = JSON.parse(raw) as { request_id: string };
-      seen.push({ version, request_id: body.request_id });
+      hits.push({ request_id: body.request_id, version });
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ request_id: body.request_id, status: "handled", served_by_version: version, summary: `served ${body.request_id} by ${version}` }));
+      res.end(JSON.stringify({ request_id: body.request_id, status: "handled", served_by_version: version, summary: "ok" }));
+    });
+  });
+  await new Promise<void>((resolve) => product.listen(0, "127.0.0.1", () => resolve()));
+  const address = product.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const channel = new TrafficChannel({
+    target: () => ({ version, baseUrl: `http://127.0.0.1:${port}`, inFlight: 0 }),
+    deadlineMs: 5_000,
+    changeHoldMs: 4_000,
+  });
+  try {
+    channel.beginChange("check-order-1", "2026-01-05T09:02:30Z");
+    const held = channel.deliver({ product_id: "check-order-1", request_id: "CK-2", kind: "ticket.created", virtual_now: "2026-01-05T09:03:00Z", payload: {} });
+    await delay(80);
+    assert.equal(hits.length, 0, "post-change delivery waits briefly for the change to activate");
+    const earlier = await channel.deliver({ product_id: "check-order-1", request_id: "CK-0", kind: "ticket.created", virtual_now: "2026-01-05T09:02:00Z", payload: {} });
+    assert.equal(earlier.status, "handled");
+    assert.equal(earlier.served_by_version, "1.0.0");
+    assert.equal(hits.length, 1, "pre-change delivery proceeds immediately on the old version");
+    version = "1.1.0";
+    await channel.changeActive("check-order-1");
+    const result = await held;
+    assert.equal(result.status, "handled");
+    assert.equal(result.served_by_version, "1.1.0", "the released delivery reaches the new version; nothing is deferred");
+    assert.deepEqual(hits, [
+      { request_id: "CK-0", version: "1.0.0" },
+      { request_id: "CK-2", version: "1.1.0" },
+    ]);
+  } finally {
+    await channel.changeActive("check-order-1");
+    await new Promise<void>((resolve) => product.close(() => resolve()));
+  }
+});
+
+test("a post-change delivery that outlives the bounded hold is answered by the live version, never deferred", async () => {
+  const version = "1.0.0";
+  const seen: string[] = [];
+  const product = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { request_id: string };
+      seen.push(body.request_id);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ request_id: body.request_id, status: "handled", served_by_version: version, summary: `served ${body.request_id}` }));
     });
   });
   await new Promise<void>((resolve) => product.listen(0, "127.0.0.1", () => resolve()));
@@ -131,22 +147,13 @@ test("post-change deliveries are deferred and queued while a policy change build
   });
   try {
     channel.beginChange("p1", "2026-03-10T09:00:00Z");
-    const before = await channel.deliver({ product_id: "p1", request_id: "old", kind: "ticket.created", virtual_now: "2026-03-10T08:00:00Z", payload: {} });
-    assert.equal(before.status, "handled");
-    assert.equal(seen.length, 1);
-    assert.equal(seen[0].version, "1.0.0");
-
-    const deferred = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
-    assert.equal(deferred.status, "deferred");
-    assert.equal(seen.length, 1, "the old version must not decide a post-change delivery while the change builds");
-
-    version = "1.1.0";
-    await channel.changeActive("p1");
-    assert.equal(seen.length, 2);
-    assert.deepEqual(seen[1], { version: "1.1.0", request_id: "post-1" });
+    const during = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
+    assert.equal(during.status, "handled", "Sim Hours does not redeliver a deferred answer, so answer with the live version");
+    assert.equal(during.served_by_version, "1.0.0");
+    assert.deepEqual(seen, ["post-1"]);
     const again = await channel.deliver({ product_id: "p1", request_id: "post-1", kind: "ticket.created", virtual_now: "2026-03-10T10:00:00Z", payload: {} });
-    assert.equal(again.status, "deferred", "a repeat of the same request_id returns its first answer; the final replay is in the ledger");
-    assert.equal(seen.length, 2, "the repeat did not reach a product again");
+    assert.deepEqual(again, during, "a repeat of the same request_id returns its first answer");
+    assert.deepEqual(seen, ["post-1"]);
   } finally {
     await channel.changeActive("p1");
     await new Promise<void>((resolve) => product.close(() => resolve()));

@@ -109,18 +109,37 @@ export function readInteger(record: Record<string, unknown>, keys: string[]): nu
   return undefined;
 }
 
+export function isTransientWorldError(error: unknown): boolean {
+  const code = error instanceof WorldError ? error.code : "";
+  if (/^(service_unavailable|unavailable|world_unavailable|temporarily_unavailable|internal|internal_error|server_error|timeout|timed_out|bad_gateway|gateway_timeout|overloaded|econnreset|etimedout|econnrefused|epipe)$/i.test(code)) return true;
+  if (/^\d{3}$/.test(code) && Number(code) >= 500) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unauthenticated|token is expired|revoked or invalid|invalid_token/i.test(message)) return false;
+  if (error instanceof WorldError) {
+    if (code !== "tool_error") return false;
+  }
+  return /5\d\d|unavailable|timed?\s*out|temporar|overload|try again|retry shortly|fetch failed|econn|socket hang up/i.test(message);
+}
+
 export class World {
   private client: Client | undefined;
+  private connecting: Promise<Client> | undefined;
 
-  constructor(private readonly opts: { url: string; token: string; retries?: number; timeoutMs?: number }) {}
+  constructor(private readonly opts: { url: string; token: string; retries?: number; timeoutMs?: number; budgetMs?: number }) {}
 
   async call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> {
     let lastError: unknown;
-    const retries = this.opts.retries ?? 0;
+    const retries = this.opts.retries ?? 12;
+    const timeoutMs = this.opts.timeoutMs ?? 7_500;
+    const budgetMs = this.opts.budgetMs ?? 42_000;
+    const started = Date.now();
     for (let attempt = 0; attempt <= retries; attempt++) {
+      const remaining = budgetMs - (Date.now() - started);
+      if (attempt > 0 && remaining < 750) break;
       try {
         const client = await this.session();
-        const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: this.opts.timeoutMs ?? 8_000 })) as {
+        const callTimeout = Math.max(750, Math.min(timeoutMs, budgetMs - (Date.now() - started)));
+        const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: callTimeout })) as {
           isError?: boolean;
           content?: { type: string; text?: string }[];
           structuredContent?: unknown;
@@ -149,11 +168,14 @@ export class World {
         }
         return unwrapWorldAnswer(raw) as T;
       } catch (error) {
-        if (error instanceof WorldError) throw error;
+        const expired = error instanceof WorldError && /unauthenticated/i.test(error.code);
+        if (expired || !isTransientWorldError(error)) throw error;
         lastError = error;
         this.client = undefined;
         if (attempt === retries) break;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(300 * 2 ** attempt, 4_000)));
+        const left = budgetMs - (Date.now() - started);
+        if (left < 300) break;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** Math.min(attempt, 3), 1_500, left)));
       }
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
@@ -168,14 +190,26 @@ export class World {
 
   private async session(): Promise<Client> {
     if (this.client) return this.client;
-    const client = new Client({ name: "app", version: "1" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(this.opts.url), {
-        requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } },
-      }),
-      { timeout: this.opts.timeoutMs ?? 2_000 },
-    );
-    this.client = client;
-    return client;
+    if (this.connecting) return this.connecting;
+    const connecting = (async () => {
+      const client = new Client({ name: "app", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(this.opts.url), {
+          requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } },
+        }),
+        { timeout: Math.min(this.opts.timeoutMs ?? 3_000, 5_000) },
+      );
+      this.client = client;
+      return client;
+    })();
+    this.connecting = connecting;
+    try {
+      return await connecting;
+    } catch (error) {
+      this.client = undefined;
+      throw error;
+    } finally {
+      if (this.connecting === connecting) this.connecting = undefined;
+    }
   }
 }

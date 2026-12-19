@@ -53,6 +53,13 @@ export interface PipelineOptions {
   reportChangeLive?: (order: Order, release: Release) => Promise<unknown>;
   /** Harness-owned world gate that applies runtime change directives to the live product. */
   worldGate?: WorldGate;
+  /** Delays before retrying a transient order failure (empty disables the automatic retry). */
+  transientRetryDelaysMs?: number[];
+}
+
+function isTransientOrderError(message: string): boolean {
+  if (/invalid url/i.test(message)) return false;
+  return /the call failed|timed?\s*out|mcp error|fetch failed|econn|etimedout|eai_again|socket hang up|service_unavailable|temporar|try again|server is busy|502|503|504/i.test(message);
 }
 
 export class StagePipeline {
@@ -70,76 +77,104 @@ export class StagePipeline {
   }
 
   /** Runs one order to a live product (or to a failed state with the reason). */
-  async handleOrder(order: Order): Promise<void> {
-    try {
-      if (order.kind === "new_product") await this.newProduct(order);
-      else await this.changeLive(order);
-    } catch (error) {
-      if (order.kind === "change") {
-        this.opts.worldGate?.clearDirectives(order.product_id);
-        void this.opts.traffic.changeActive(order.product_id).catch((error: unknown) => logEvent("change_replay_error", { product: order.product_id, error: error instanceof Error ? error.message : String(error) }));
+  async handleOrder(order: Order, opts: { resume?: boolean } = {}): Promise<void> {
+    const retryDelays = this.opts.transientRetryDelaysMs ?? (order.kind === "new_product" ? [5_000, 15_000, 30_000, 45_000] : []);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (order.kind === "new_product") await this.newProduct(order, opts.resume === true);
+        else await this.changeLive(order);
+        return;
+      } catch (error) {
+        if (order.kind === "change") {
+          this.opts.worldGate?.clearDirectives(order.product_id);
+          void this.opts.traffic.changeActive(order.product_id).catch((error: unknown) => logEvent("change_replay_error", { product: order.product_id, error: error instanceof Error ? error.message : String(error) }));
+        }
+        const note = (error instanceof Error ? error.message : String(error)).replace(/^implement: /, "implement: ");
+        if (attempt < retryDelays.length && isTransientOrderError(note)) {
+          const delay = retryDelays[attempt];
+          logEvent("order_retry", { order_id: order.order_id, product_id: order.product_id, attempt: attempt + 1, in_ms: delay, error: note.slice(0, 300) });
+          this.update(order, { state: "queued", stage: "retry", note: `transient failure; retrying in ${Math.round(delay / 1000)}s: ${note.slice(0, 160)}` });
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          if (order.kind === "new_product" && (await new ProductHome(this.opts.paths, order.product_id).exists())) {
+            opts = { ...opts, resume: true };
+          }
+          continue;
+        }
+        this.opts.ledger.append("orders.jsonl", { event: "failed", order_id: order.order_id, order_kind: order.kind, note }).catch(() => undefined);
+        this.opts.onOrderUpdate?.(order.order_id, { state: "failed", note });
+        logEvent("order_failed", { order_id: order.order_id, product_id: order.product_id, error: note.slice(0, 500) });
+        throw error;
       }
-      const note = (error instanceof Error ? error.message : String(error)).replace(/^implement: /, "implement: ");
-      this.opts.ledger.append("orders.jsonl", { event: "failed", order_id: order.order_id, order_kind: order.kind, note }).catch(() => undefined);
-      this.opts.onOrderUpdate?.(order.order_id, { state: "failed", note });
-      logEvent("order_failed", { order_id: order.order_id, product_id: order.product_id, error: note.slice(0, 500) });
-      throw error;
     }
   }
 
-  private async newProduct(order: Order): Promise<void> {
+  private async newProduct(order: Order, resume = false): Promise<void> {
     const productId = order.product_id;
-    this.update(order, { state: "discovering", stage: "discovery", note: "asking the client's people" });
-    const discovered = this.opts.discover
-      ? await this.opts.discover(order, productId)
-      : await discoverOrder({
-          order,
-          productId,
-          conversationsDir: this.opts.paths.conversations,
-          gatewayUrl: this.opts.gatewayUrl,
-          gatewayToken: this.opts.gatewayToken,
-          ledgerDir: this.paths().ledger,
-        });
-    const { mold, world } = discovered;
-    this.opts.ledger.append("stages.jsonl", {
-      stage: "discovery",
-      role: "discovery-agent",
-      outcome: "pass",
-      model: MODEL,
-      summary: `${mold.rules.length} rules, ${mold.rules.filter((rule) => rule.status === "default").length} defaults, from ${mold.questions_asked} questions`,
-      product_id: productId,
-      order_id: order.order_id,
-      run_id: order.run_id,
-    }).catch(() => undefined);
-
-    this.update(order, { state: "building", stage: "scaffold", note: "creating the product repository" });
     const home = new ProductHome(this.opts.paths, productId);
-    if (await home.exists()) throw new Error(`${productId} already exists: a new product needs a new product_id`);
-    await home.createFromKit({ runId: order.run_id, orderId: order.order_id, clientName: order.client_name });
-    await this.writeDiscoveryDocs(home, mold, world, discovered.exchanges);
-    await generateRepoMap(home.dir);
-    await home.commitAll("Add discovery: mold, world spec and dialogue", {
-      runId: order.run_id,
-      orderId: order.order_id,
-      stage: "discovery",
-      harness: "claude-agent-sdk",
-      model: MODEL,
-    });
+    let mold: Mold;
+    let world: WorldSpec;
+    if (resume && (await home.exists())) {
+      this.update(order, { state: "building", stage: "resume", note: "resuming existing product repository" });
+      mold = JSON.parse(await home.readFile("mold/mold.json")) as Mold;
+      world = JSON.parse(await home.readFile("world.json")) as WorldSpec;
+      if (!(await home.readFile("REPO_MAP.md").catch(() => ""))) await generateRepoMap(home.dir);
+      logEvent("order_resumed", { order_id: order.order_id, product_id: productId, open_issues: (await home.issues()).filter((issue) => issue.status === "open").length });
+    } else {
+      this.update(order, { state: "discovering", stage: "discovery", note: "asking the client's people" });
+      const discovered = this.opts.discover
+        ? await this.opts.discover(order, productId)
+        : await discoverOrder({
+            order,
+            productId,
+            conversationsDir: this.opts.paths.conversations,
+            gatewayUrl: this.opts.gatewayUrl,
+            gatewayToken: this.opts.gatewayToken,
+            ledgerDir: this.paths().ledger,
+          });
+      mold = discovered.mold;
+      world = discovered.world;
+      this.opts.ledger.append("stages.jsonl", {
+        stage: "discovery",
+        role: "discovery-agent",
+        outcome: "pass",
+        model: MODEL,
+        summary: `${mold.rules.length} rules, ${mold.rules.filter((rule) => rule.status === "default").length} defaults, from ${mold.questions_asked} questions`,
+        product_id: productId,
+        order_id: order.order_id,
+        run_id: order.run_id,
+      }).catch(() => undefined);
 
-    const plan = await runArchitect({ home, mold, world, driver: this.opts.driver, ledger: this.opts.ledger, order });
-    await savePlan({ home, mold, plan, ledger: this.opts.ledger, order });
+      this.update(order, { state: "building", stage: "scaffold", note: "creating the product repository" });
+      if (await home.exists()) throw new Error(`${productId} already exists: a new product needs a new product_id`);
+      await home.createFromKit({ runId: order.run_id, orderId: order.order_id, clientName: order.client_name });
+      await this.writeDiscoveryDocs(home, mold, world, discovered.exchanges);
+      await generateRepoMap(home.dir);
+      await home.commitAll("Add discovery: mold, world spec and dialogue", {
+        runId: order.run_id,
+        orderId: order.order_id,
+        stage: "discovery",
+        harness: "claude-agent-sdk",
+        model: MODEL,
+      });
+
+      const plan = await runArchitect({ home, mold, world, driver: this.opts.driver, ledger: this.opts.ledger, order });
+      await savePlan({ home, mold, plan, ledger: this.opts.ledger, order });
+    }
 
     const open = (await home.issues()).filter((issue) => issue.status === "open").map((issue) => issue.number);
-    const built = await buildIssues({
-      home,
-      order: { run_id: order.run_id, order_id: order.order_id, product_id: productId, client_name: order.client_name },
-      ledger: this.opts.ledger,
-      driver: this.opts.driver,
-      runTests: (dir) => this.runTests(dir),
-      issueNumbers: open,
-      maxAttempts: this.opts.maxAttempts,
-    });
-    let session = built.session;
+    let session: string | undefined;
+    if (open.length > 0) {
+      const built = await buildIssues({
+        home,
+        order: { run_id: order.run_id, order_id: order.order_id, product_id: productId, client_name: order.client_name },
+        ledger: this.opts.ledger,
+        driver: this.opts.driver,
+        runTests: (dir) => this.runTests(dir),
+        issueNumbers: open,
+        maxAttempts: this.opts.maxAttempts,
+      });
+      session = built.session;
+    }
     session = await this.verifyLoop({ home, mold, world, order, productId, session });
 
     this.update(order, { state: "testing", stage: "build-release", note: "building release 1.0.0" });
@@ -187,8 +222,7 @@ export class StagePipeline {
         order_id: order.order_id,
         run_id: order.run_id,
       });
-      // A runtime directive changes behavior immediately on the live version: release held deliveries now.
-      // Policy changes have no directive and stay queued until the new version is live.
+      // A runtime directive changes behavior immediately on the live version.
       await this.opts.traffic.changeActive(productId);
     }
     await writeJsonAtomic(join(home.dir, "mold", "mold.json"), mold);
