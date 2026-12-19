@@ -204,7 +204,10 @@ export class WorldClient {
   private async session(): Promise<Client> {
     if (this.client) return this.client;
     const client = new Client({ name: "trp-sdk-harness", version: "0.1.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(this.opts.url), { requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } } }));
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(this.opts.url), { requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } } }),
+      { timeout: this.opts.timeoutMs ?? 30_000 },
+    );
     this.client = client;
     return client;
   }

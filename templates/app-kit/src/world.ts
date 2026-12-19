@@ -116,11 +116,11 @@ export class World {
 
   async call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> {
     let lastError: unknown;
-    const retries = this.opts.retries ?? 10;
+    const retries = this.opts.retries ?? 0;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const client = await this.session();
-        const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: this.opts.timeoutMs ?? 20_000 })) as {
+        const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: this.opts.timeoutMs ?? 8_000 })) as {
           isError?: boolean;
           content?: { type: string; text?: string }[];
           structuredContent?: unknown;
@@ -173,6 +173,7 @@ export class World {
       new StreamableHTTPClientTransport(new URL(this.opts.url), {
         requestInit: { headers: { Authorization: `Bearer ${this.opts.token}` } },
       }),
+      { timeout: this.opts.timeoutMs ?? 2_000 },
     );
     this.client = client;
     return client;

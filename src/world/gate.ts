@@ -12,6 +12,8 @@ interface GateProduct {
   token: string;
   world: WorldClient;
   directives: ChangeDirective[];
+  /** If the client's world just timed out, fail fast for a short cooldown instead of blocking every delivery. */
+  downUntil?: number;
 }
 
 /**
@@ -55,7 +57,7 @@ export class WorldGate {
     this.products.set(productId, {
       upstreamUrl,
       token,
-      world: new WorldClient({ url: upstreamUrl, token, retries: 10 }),
+      world: new WorldClient({ url: upstreamUrl, token, retries: 1, timeoutMs: 3_000 }),
       directives: existing?.directives ?? [],
     });
   }
@@ -115,8 +117,14 @@ export class WorldGate {
         const name = request.params.name;
         const args = (request.params.arguments ?? {}) as Record<string, unknown>;
         const started = Date.now();
+        if (product.downUntil !== undefined && Date.now() < product.downUntil) {
+          const message = "the client's world did not answer recently; retry shortly";
+          await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: false, error: { code: "world_unavailable", message }, ms: 0, circuit_open: true });
+          return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: message, code: "world_unavailable" }) }] };
+        }
         try {
           const value = await product.world.callTool(name, args);
+          product.downUntil = undefined;
           await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: true, result: value, ms: Date.now() - started });
           for (const directive of product.directives) {
             if (directive.kind !== "after_tool" || directive.after_tool !== name) continue;
@@ -126,6 +134,7 @@ export class WorldGate {
         } catch (error) {
           const code = error instanceof WorldError ? error.code : "world_unavailable";
           const message = error instanceof Error ? error.message : String(error);
+          if (!(error instanceof WorldError)) product.downUntil = Date.now() + 4_000;
           await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: false, error: { code, message }, ms: Date.now() - started });
           if (error instanceof WorldError) {
             return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: error.message, code: error.code }) }] };

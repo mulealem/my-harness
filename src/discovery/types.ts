@@ -102,7 +102,7 @@ export const CHECKLIST: { area: string; ask: string }[] = [
   { area: "identifiers", ask: "who or what a request names (customer, account, order, ticket), and what to do when it is missing or wrong" },
   { area: "time windows", ask: "every time window or deadline (start and end dates, cut-offs) and what happens on the first and last day" },
   { area: "amounts", ask: "every amount, percentage, fee, cap, deduction or bonus, and what happens exactly at each one" },
-  { area: "approvals", ask: "what needs approval (a money limit, a sign-off), from whom and where, and what happens at the threshold and when refused" },
+  { area: "approvals", ask: "what needs approval (a money limit, a sign-off), from whom and where, and what happens at the threshold and when refused; ask the accounts owner in plain policy words 'what is the approval limit for refunds and credits, and who approves above it?'" },
   { area: "rules and eligibility", ask: "the rules that decide what a routine request gets, and the boundary of every number in them" },
   { area: "exceptions", ask: "the kinds of case the policy names (special items, customers or situations) and what each gets" },
   { area: "to a person", ask: "what must be passed to a person, and that the software makes no decision on those" },
