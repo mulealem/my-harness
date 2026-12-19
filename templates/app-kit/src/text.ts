@@ -71,6 +71,11 @@ function itemMentionIndex(text: string, itemName: string): { index: number; leng
   return undefined;
 }
 
+/** Whether the customer's message mentions `itemName` (a shorter word such as "fish" matches "fish pie"). */
+export function lineMentioned(text: string, itemName: string): boolean {
+  return itemMentionIndex(text ?? "", itemName) !== undefined;
+}
+
 /**
  * The number of units of `itemName` the customer says are affected (for
  * example "two meals missing", "3 x 12.50", "a meal was missing", "one

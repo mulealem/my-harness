@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { photoProvided, statedItemQuantity } from "../templates/app-kit/src/text.js";
+import { lineMentioned, photoProvided, statedItemQuantity } from "../templates/app-kit/src/text.js";
 
 test("photoProvided recognizes photo wording in text and negative wording wins", () => {
   assert.equal(photoProvided("The fish in box LKO-2 was spoiled, smelled off. Photo attached."), true);
@@ -31,4 +31,11 @@ test("statedItemQuantity reads customer counts and never invents the line quanti
   for (const [text, item, expected] of cases) {
     assert.equal(statedItemQuantity(text, item), expected, `${item} in ${text}`);
   }
+});
+
+test("lineMentioned matches a shorter customer word to its unique fitting line", () => {
+  assert.equal(lineMentioned("The fish in box LKO-2 was spoiled.", "fish pie"), true);
+  assert.equal(lineMentioned("Our office order LKO-6 was missing two lunches.", "office lunch"), true);
+  assert.equal(lineMentioned("The salad in box LKO-36 was spoiled.", "salad"), true);
+  assert.equal(lineMentioned("One meal was missing.", "chicken tagine"), false);
 });
