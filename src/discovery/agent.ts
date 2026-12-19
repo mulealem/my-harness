@@ -42,6 +42,7 @@ const DISCOVERY_SYSTEM = [
   "If an answer only tells you what that person can talk about, repeats an earlier answer, or talks about something else, the area is still unsettled: change the concrete topic word, read the policy/service tool, or ask the right person; do not spend the budget repeating it.",
   "If a person plainly says they do not know, do not ask that person about that area again.",
   "Every rule you report must rest on an answer in the log: cite the exchange numbers whose answers state it. Never invent a rule, an amount, or a day nobody stated. Observations from policy pages and service tools go in api_notes, not rules.",
+  "A tool description calling an action '(needs review)' is a tool annotation, not a rule that a person must approve it. Never invent an approval requirement or default approval flow for store credit, subscription changes or similar actions solely from that label; only a person's answer or a policy states who must approve what. Note the label in api_notes, and do not turn an unanswered area into a default approval requirement.",
 ].join(" ");
 
 function hostEnv(gatewayUrl: string, gatewayToken: string): Record<string, string | undefined> {

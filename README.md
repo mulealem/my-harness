@@ -23,7 +23,7 @@ Hours endpoint at a time.
 ```bash
 npm install
 npm run build                 # tsc -> dist/
-npm test                      # 27 tests: unit + scripted end-to-end + change overlay/gate + replay cache, no network/keys (Docker for the kit test)
+npm test                      # 29 tests: unit + scripted end-to-end + change overlay/gate + replay cache, no network/keys (Docker for the kit test)
 npm run doctor                # Node, Docker, image, SDK -> gateway -> deepseek-flash round trip, model forced
 DEMO_REAL=1 npm run demo      # a real deepseek-flash run on a NEW scenario (Maple Library loans desk)
 npm start                     # the front door (MCP over Streamable HTTP) on PORT (default 4310)
@@ -82,10 +82,10 @@ HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
    tools plus only `npm test`/`npm run typecheck`/`node --test` Bash) judges every rule of the mold
    against the code and returns structured verdicts and problems. Problems become issues for the
    builder (bounded rounds).
-7. **Live change overlay and bounded wait**: when a change order is accepted, post-change
-   deliveries for that product wait a bounded spell (default 40s, never taking the last 15s of the
-   one-minute delivery deadline) for the change to become active, then are answered by whichever
-   version is live. They are never returned as `deferred` and never queued for internal replay:
+7. **Live change overlay and optional bounded wait**: when a change order is accepted, post-change
+   deliveries for that product are answered immediately by whichever version is live (the old one
+   until the switch, the new one afterwards), or wait an optional bounded spell (`changeHoldMs`,
+   disabled by default) for the change to become active. They are never returned as `deferred` and never queued for internal replay:
    Sim Hours does not redeliver a deferred answer, so it would count that as the final (wrong)
    outcome. The change-reading agent may return a runtime directive (an `after_tool` hook for an
    extra action on the client's systems). The harness-owned world gate sits between every live

@@ -47,11 +47,11 @@ function waitFor(promise: Promise<void>, ms: number): Promise<boolean> {
  * recorded with the version that served it.
  *
  * A change order is built in the background while deliveries keep flowing.
- * A delivery at or after the change's virtual time waits briefly for the new
- * version (bounded well inside Sim Hours' one-minute deadline); if the build is
- * still running it is answered by the current live version rather than
- * returned as `deferred`, because Sim Hours does not redeliver a deferred
- * answer and counts it as the final outcome.
+ * By default a delivery is answered immediately by the current live version
+ * (the old one until the switch, the new one afterwards); an optional short
+ * hold (changeHoldMs) can wait for a directive/new version, bounded well
+ * inside Sim Hours' one-minute deadline. Never return a synthetic `deferred`
+ * answer: Sim Hours does not redeliver it and counts it as the final outcome.
  */
 export class TrafficChannel {
   private readonly results = new Map<string, DeliverOutput>();
@@ -112,7 +112,7 @@ export class TrafficChannel {
       // and relay reply; if the new version is not live by then, answer with
       // the current live version rather than deferring.
       const reserve = Math.min(15_000, Math.max(2_000, Math.floor(deadline * 0.25)));
-      const holdMs = Math.min(this.deps.changeHoldMs ?? 40_000, Math.max(0, deadline - reserve));
+      const holdMs = Math.min(this.deps.changeHoldMs ?? 0, Math.max(0, deadline - reserve));
       await waitFor(change.ready, holdMs);
     }
     return this.forwardNow(input, deadline, started);
