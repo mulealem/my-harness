@@ -119,7 +119,7 @@ export class WorldGate {
         const args = (request.params.arguments ?? {}) as Record<string, unknown>;
         const started = Date.now();
         try {
-          const value = await product.world.callTool(name, args);
+          const value = await this.upstreamCall(productId, product, name, args);
           await capture(this.opts.ledgerDir, "world_calls.jsonl", { via: "gate", product_id: productId, tool: name, args, ok: true, result: value, ms: Date.now() - started });
           for (const directive of product.directives) {
             if (directive.kind !== "after_tool" || directive.after_tool !== name) continue;
@@ -148,6 +148,28 @@ export class WorldGate {
       logEvent("world_gate_error", { error: error instanceof Error ? error.message : String(error) });
       if (!res.headersSent) sendJson(res, 500, { error: "gate error" });
       else res.end();
+    }
+  }
+
+  /**
+   * Some worlds write a chat channel as "#name" in people's answers but expect
+   * the canonical key "name" on the tool (or the other way round). A first
+   * refusal with channel_unknown is retried once with the other form, keeping
+   * the same idempotency key, so a channel spelling difference never loses an
+   * approval or team-chat message.
+   */
+  private async upstreamCall(productId: string, product: GateProduct, name: string, args: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await product.world.callTool(name, args);
+    } catch (error) {
+      if (!(error instanceof WorldError) || error.code !== "channel_unknown" || typeof args.channel !== "string") throw error;
+      const alternate = args.channel.startsWith("#") ? args.channel.slice(1) : `#${args.channel}`;
+      logEvent("channel_fallback", { product_id: productId, tool: name, from: args.channel, to: alternate });
+      try {
+        return await product.world.callTool(name, { ...args, channel: alternate });
+      } catch (second) {
+        throw second;
+      }
     }
   }
 

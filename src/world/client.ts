@@ -54,6 +54,18 @@ export function unwrapWorldAnswer(raw: unknown): unknown {
   return value;
 }
 
+export function isTransientWorldError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unauthenticated|token is expired|revoked or invalid|invalid_token/i.test(message)) return false;
+  if (error instanceof WorldError) {
+    const code = error.code.toLowerCase();
+    if (/^(service_unavailable|unavailable|world_unavailable|temporarily_unavailable|internal|internal_error|server_error|timeout|timed_out|bad_gateway|gateway_timeout|overloaded|econnreset|etimedout|econnrefused|epipe)$/.test(code)) return true;
+    if (/^\d{3}$/.test(code) && Number(code) >= 500) return true;
+    if (code !== "tool_error") return false;
+  }
+  return /5\d\d|unavailable|timed?\s*out|temporar|overload|try again|retry shortly|fetch failed|econn|socket hang up/i.test(message);
+}
+
 function refusal(error: unknown): WorldError {
   if (typeof error === "string") return new WorldError(error, error);
   if (error !== null && typeof error === "object") {
@@ -126,7 +138,7 @@ export class WorldClient {
         await this.opts.log?.({ tool: name, args, ok: true, result: value, ms: Date.now() - started });
         return value;
       } catch (error) {
-        if (error instanceof WorldError) throw error;
+        if (error instanceof WorldError && !isTransientWorldError(error)) throw error;
         lastError = error;
         this.client = undefined;
         if (attempt === retries) break;

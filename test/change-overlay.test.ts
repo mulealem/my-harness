@@ -14,6 +14,7 @@ import { WorldGate } from "../src/world/gate.js";
 const TOOLS = [
   { name: "payments_refund", description: "Refund an order in minor units.", inputSchema: { type: "object", properties: { order_id: { type: "string" }, amount: { type: "number" }, reason: { type: "string" }, idempotency_key: { type: "string" } }, required: ["order_id", "amount", "reason", "idempotency_key"] } },
   { name: "teamchat_post", description: "Post a team chat message.", inputSchema: { type: "object", properties: { channel: { type: "string" }, text: { type: "string" }, idempotency_key: { type: "string" } }, required: ["channel", "text", "idempotency_key"] } },
+  { name: "teamchat_request_approval", description: "Ask for an approval in a channel; the canonical channel omits '#'.", inputSchema: { type: "object", properties: { channel: { type: "string" }, subject: { type: "string" }, amount: { type: "number" }, reason: { type: "string" }, idempotency_key: { type: "string" } }, required: ["channel", "subject", "amount", "reason", "idempotency_key"] } },
 ];
 
 async function fakeWorld() {
@@ -25,8 +26,17 @@ async function fakeWorld() {
     const mcp = new Server({ name: "fake-world", version: "1" }, { capabilities: { tools: {} } });
     mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
     mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
-      calls.push({ name: request.params.name, args: (request.params.arguments ?? {}) as Record<string, unknown> });
-      const value = request.params.name === "payments_refund" ? { refund_id: "rfd_1", status: "settled" } : { posted: true, post_id: "msg_1" };
+      const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+      calls.push({ name: request.params.name, args });
+      if (request.params.name === "teamchat_request_approval" && typeof args.channel === "string" && args.channel.startsWith("#")) {
+        const value = { error: "channel_unknown" };
+        return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+      }
+      const value = request.params.name === "payments_refund"
+        ? { refund_id: "rfd_1", status: "settled" }
+        : request.params.name === "teamchat_request_approval"
+          ? { approval_id: "apr_1" }
+          : { posted: true, post_id: "msg_1" };
       return { content: [{ type: "text" as const, text: JSON.stringify(value) }], structuredContent: value };
     });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -50,7 +60,7 @@ test("the world gate forwards real product calls and runs a change directive aft
     await gate.register("check-order-1", world.url, "app-token");
     const productWorld = new WorldClient({ url: gate.urlFor("check-order-1"), token: "app-token" });
     const listed = await productWorld.listTools();
-    assert.deepEqual(listed.map((tool) => tool.name), ["payments_refund", "teamchat_post"]);
+    assert.deepEqual(listed.map((tool) => tool.name), ["payments_refund", "teamchat_post", "teamchat_request_approval"]);
     assert.equal(await productWorld.callTool("payments_refund", { order_id: "CKO-2", amount: 500, reason: "on ticket CK-2", idempotency_key: "pay-1" }).then(() => true), true);
     assert.deepEqual(world.calls.map((call) => call.name), ["payments_refund"]);
 
@@ -72,6 +82,9 @@ test("the world gate forwards real product calls and runs a change directive aft
     gate.clearDirectives("check-order-1");
     await productWorld.callTool("payments_refund", { order_id: "CKO-2", amount: 500, reason: "on ticket CK-2", idempotency_key: "pay-3" });
     assert.deepEqual(world.calls.map((call) => call.name), ["payments_refund", "payments_refund", "teamchat_post", "payments_refund"]);
+    const approval = await productWorld.callTool("teamchat_request_approval", { channel: "#accounts", subject: "T-1", amount: 100, reason: "test", idempotency_key: "appr-1" });
+    assert.deepEqual(approval, { approval_id: "apr_1" });
+    assert.equal(world.calls.at(-1)?.args.channel, "accounts", "channel_unknown is retried once with the other channel form");
     await productWorld.close();
   } finally {
     await gate.close();
