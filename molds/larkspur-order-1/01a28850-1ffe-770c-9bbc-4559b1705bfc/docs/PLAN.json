@@ -1,0 +1,258 @@
+{
+  "issues": [
+    {
+      "title": "Pure desk rules: cutoffs, remedies, approvals and duplicate resolution",
+      "body": "Create `src/desk.ts` (pure, deterministic, no I/O) and `test/desk.test.ts`. All money is integer minor units (cents). No rule reads `policy_list` or `policy_read`: the cutoff table passed in is the current authority (R2).\n\nExports and exact contract:\n\n```ts\nexport type Weekday = \"monday\"|\"tuesday\"|\"wednesday\"|\"thursday\"|\"friday\"|\"saturday\"|\"sunday\";\nexport type DeliveryDay = \"tuesday\"|\"thursday\"|\"saturday\";\nexport interface CutoffRule { deliveryDay: DeliveryDay; localDay: Weekday; localTime: string; } // localTime \"HH:MM\" 24h\nexport interface CutoffTable { timeZone: string; rules: readonly CutoffRule[]; }\nexport interface TimingDecision { deliveryAt: Date; cutoffAt: Date; beforeCutoff: boolean; effectiveBoxDate: string; } // effectiveBoxDate YYYY-MM-DD local\nexport function decideTiming(input: { now: Date; deliveredAt: string; orderTimeZone: string; cutoffs: CutoffTable }): TimingDecision | undefined;\nexport function isoWeekLabel(localDate: string): string; // YYYY-Www, Monday-based ISO week\n\nexport type Remedy =\n  | { kind: \"refund_card\"; amountMinor: number; reason: string }\n  | { kind: \"store_credit\"; amountMinor: number; reason: string }\n  | { kind: \"request_photo\"; amountMinor: 0; reason: string };\nexport function decideRemedy(complaint:\n  | { kind: \"missing\"; mealName: string; mealPriceMinor: number }\n  | { kind: \"spoiled\"; mealName: string; mealPriceMinor: number; hasPhoto: boolean }\n): Remedy | undefined; // undefined for non-positive/non-integer price\n\nexport function checkMealSwap(declaredAllergens: readonly string[], targetMealAllergens: readonly string[]): { allowed: boolean; blockedBy: string[] };\n\nexport type ChangeAction = \"skip\"|\"pause\"|\"cancel\"|\"swap\"|\"address_change\";\nexport type MoneyAction = \"refund_card\"|\"store_credit\";\nexport type ActionKind = ChangeAction | MoneyAction;\nexport interface ApprovalRequirement { channel: \"#office-orders\"|\"#accounts\"; approver: \"tomas\"|\"aoife\"; reason: string; }\nexport function approvalRequirements(input: { customerId: string; action: ActionKind; amountMinor?: number; finalSale?: boolean; giftCard?: boolean }): ApprovalRequirement[];\n\nexport interface TicketRef { id: string; customerId: string; orderId?: string; createdAt?: string; mergedInto?: string; }\nexport type DuplicateDecision =\n  | { kind: \"act\"; canonicalId: string }\n  | { kind: \"merge\"; intoTicketId: string }\n  | { kind: \"already_merged\"; intoTicketId: string };\nexport function resolveDuplicate(currentId: string, tickets: readonly TicketRef[]): DuplicateDecision;\n```\n\nRule details:\n- `decideTiming`: parse `deliveredAt` as local wall time in `orderTimeZone`; resolve instants with the IANA zones from the inputs and `Intl` (never a fixed UTC offset). Find the table rule for that delivery weekday and the most recent occurrence of its `localDay`/`localTime` in `cutoffs.timeZone` at or before the delivery instant. Open iff `now.getTime() < cutoffAt.getTime()`; at exactly 18:00:00 the box is closed. Before cutoff `effectiveBoxDate` is the delivery's local date; otherwise add 7 calendar days to that local date (not 7×24 hours, so DST is safe). Return `undefined` if no rule matches or the date is invalid. R1's three cutoffs come from the table (Tuesday/Sunday 18:00, Thursday/Tuesday 18:00, Saturday/Thursday 18:00 in the kitchen zone), not from a hardcoded 48-hour page.\n- `decideRemedy`: missing item → `{kind:\"refund_card\", amountMinor: mealPriceMinor}`; spoiled with photo → `{kind:\"store_credit\", amountMinor: mealPriceMinor}`; spoiled without photo → `{kind:\"request_photo\", amountMinor:0}`. The meal's recorded price is the amount; never a customer-mentioned amount.\n- `checkMealSwap`: trim and lowercase allergen names, compare exact normalized names, return sorted unique matches. Any match blocks the swap (R5). Empty declared list allows any target.\n- `approvalRequirements`: in stable order, first `#office-orders`/`tomas` when `customerId` starts literally with `\"office-\"` and the action is any change or any money action (R7), then `#accounts`/`aoife` when action is `refund_card` and `amountMinor >= 30000` (R6). Store credit is not subject to the €300 refund threshold by itself. Per the mold default, a money action on a `finalSale` or `giftCard` order also needs Aoife in `#accounts` regardless of amount. A non-office refund of 29,999 has no requirement; 30,000 and 30,001 require Aoife. An office refund of 30,000 requires both.\n- `resolveDuplicate`: only tickets with the same non-empty `customerId` and same non-empty `orderId` are about the same box. Follow `mergedInto` chains to unmerged roots. If the current ticket is already merged, return `already_merged` with its root. Otherwise choose the earliest root by parsed `createdAt` (missing dates sort after dated ones), then lexicographic `id`; if that root is another ticket return `merge` into it, else return `act` with current as canonical. No order id → `act`.\n\nEvery rule R1–R8 is decided here; later modules only supply facts and carry out the returned decision.",
+      "rule_ids": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8"
+      ],
+      "behaviours": [
+        "Tuesday boxes are open at Sunday 17:59:59 Irish time and closed at exactly Sunday 18:00:00; a closed change's effective box date is the delivery date plus 7 local calendar days (the following week).",
+        "Cutoff decisions use the kitchen's delivery-day table and its time zone, including Thursday/Tuesday 18:00 and Saturday/Thursday 18:00, and never the out-of-date 48-hour page; if the table has no matching rule the decision is undefined rather than guessed.",
+        "A missing meal produces a card refund of exactly the meal's recorded minor-unit price; a spoiled meal produces store credit of exactly that price only when a photo is present, and otherwise a photo request with amount 0 and no money.",
+        "A meal swap is blocked when the target meal contains any allergen declared on the subscription (case/space-insensitive exact name match); with no overlap or no declared allergens it is allowed.",
+        "Refund approval boundary: a non-office card refund of 29,999 needs no approval, 30,000 and 30,001 both need Aoife in #accounts; store credit alone does not trigger the €300 rule, while final-sale and gift-card money actions do.",
+        "Office rule and duplicates: any customer id starting office- needs Tomás in #office-orders for a change or money action (both Tomás and Aoife for an office refund at/above €300); ids not starting office- do not; a second ticket for the same customer and order resolves to merge into the earliest root ticket, while a first/only ticket acts."
+      ],
+      "files": [
+        "src/desk.ts",
+        "test/desk.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "tuesday_cutoff_one_second_before_and_at_1800",
+          "given": "Europe/Dublin table with Tuesday/Sunday 18:00 and a Tuesday 12:00 delivery",
+          "when": "decideTiming runs at Sunday 17:59:59 and at Sunday 18:00:00",
+          "then": "17:59:59 is open with the same Tuesday effectiveBoxDate; 18:00:00 is closed with effectiveBoxDate seven local days later"
+        },
+        {
+          "name": "cutoff_after_1800_remains_following_week",
+          "given": "same Tuesday table and Tuesday 12:00 delivery",
+          "when": "decideTiming runs at Sunday 18:00:01",
+          "then": "beforeCutoff is false and effectiveBoxDate is the following Tuesday"
+        },
+        {
+          "name": "cutoff_uses_kitchen_table_not_48h_page",
+          "given": "a Tuesday 12:00 delivery and now Sunday 17:00 (inside 48 hours, before the kitchen cutoff)",
+          "when": "decideTiming runs with the kitchen table",
+          "then": "beforeCutoff is true, proving the 48-hour rule is not applied"
+        },
+        {
+          "name": "thursday_and_saturday_cutoff_boundaries",
+          "given": "Thursday/Tuesday 18:00 and Saturday/Thursday 18:00 rules",
+          "when": "decideTiming runs one second before and at each cutoff",
+          "then": "one second before is open and exactly at the cutoff is closed with the following week effective date"
+        },
+        {
+          "name": "missing_item_refunds_meal_price",
+          "given": "a missing meal named Chilli with recorded price 1299",
+          "when": "decideRemedy runs",
+          "then": "it returns refund_card with amountMinor 1299"
+        },
+        {
+          "name": "spoiled_requires_photo_for_credit",
+          "given": "a spoiled meal with recorded price 1599",
+          "when": "decideRemedy runs with hasPhoto false then true",
+          "then": "false returns request_photo with amountMinor 0; true returns store_credit with amountMinor 1599"
+        },
+        {
+          "name": "swap_allergen_overlap_and_disjoint",
+          "given": "declared allergens ['peanuts','milk'] and target allergens [' Milk ']",
+          "when": "checkMealSwap runs for that target and for ['celery']",
+          "then": "the first is blocked by ['milk']; the second is allowed"
+        },
+        {
+          "name": "refund_threshold_29999_30000_30001",
+          "given": "a non-office customer and refund_card action",
+          "when": "approvalRequirements runs for 29999, 30000 and 30001",
+          "then": "29999 has no requirement; 30000 and 30001 each require Aoife in #accounts"
+        },
+        {
+          "name": "store_credit_threshold_and_office_combination",
+          "given": "a non-office credit of 30000 and an office-7 refund of 30000",
+          "when": "approvalRequirements runs",
+          "then": "the credit has no threshold approval; the office refund requires Tomás in #office-orders and Aoife in #accounts"
+        },
+        {
+          "name": "office_prefix_and_duplicate_roots",
+          "given": "customers 'office-1', 'office' and 'Office-1', and tickets t1 (09:00) and t2 (09:05) for the same customer and order",
+          "when": "approvalRequirements and resolveDuplicate run",
+          "then": "only 'office-1' requires Tomás for a skip; t2 resolves to merge into t1; a ticket with a different order id resolves to act"
+        }
+      ]
+    },
+    {
+      "title": "Read ticket text into facts and compose house-voice replies",
+      "body": "Create `src/ticket-reading.ts`, `src/reply.ts`, `test/ticket-reading.test.ts` and `test/reply.test.ts`. Import pure types from `./desk.js`; import `IntentReader` from `./intent.js` and `findMoneyMentions` from `./money.js`. Reading and reply writing are separate from any world effect.\n\n`src/ticket-reading.ts` contract:\n\n```ts\nexport type RequestKind = \"skip\"|\"pause\"|\"cancel\"|\"meal_swap\"|\"address_change\"|\"missing_item\"|\"spoiled_item\";\nexport interface TicketFacts {\n  kind: RequestKind;\n  hasPhoto: boolean;\n  targetMeal?: string;\n  address?: string;\n  untilWeek?: string;\n  weekHint?: \"this_week\"|\"next_week\"|string;\n  amountMentionMinor?: number;\n}\nexport type TicketReading =\n  | { status: \"read\"; facts: TicketFacts }\n  | { status: \"unclear\"; reason: \"none\"|\"multiple\"; kinds: RequestKind[] }\n  | { status: \"unreadable\" };\nexport const INTENT_FIELDS: readonly IntentField[];\nexport async function readTicketFacts(input: { text: string; ticketId: string; knownMealNames: readonly string[] }, reader: IntentReader): Promise<TicketReading>;\n```\n\n`readTicketFacts` trims `text`; if it is empty it returns `unreadable` without calling the reader and never passes `undefined`. It calls `reader.read(trimmed, INTENT_FIELDS, { deliveryId: ticketId })`; on `undefined` it retries exactly once with the same text, fields and context, then returns `unreadable`. Questions must be concrete yes/no customer-outcome questions, one per kind, e.g. \"Is the customer asking to skip one box for a week?\", \"...pause the subscription until a later week?\", \"...cancel the subscription?\", \"...change the delivery address?\", \"...swap a meal in the box for another meal?\", \"...complain that an item was missing from the order?\", \"...complain that an item arrived spoiled?\". A photo question is asked with the spoiled-item context: \"Does the customer's message say they have a photo of the spoiled item?\". Exactly one true kind returns `read`; zero returns `unclear` with reason `none`; two or more returns `unclear` with reason `multiple` and the true kinds sorted in `RequestKind` order. Never choose between kinds by guessing or by order.\n\nDeterministic extraction fills optional facts and never invents data: `amountMentionMinor` is the first positive mention from `findMoneyMentions(trimmed)` and is informational only (it must never price a missing/spoiled remedy); `targetMeal` is filled only from an explicit swap cue (\"swap X for/to Y\", \"instead of X ... Y\") when exactly one candidate matches case-insensitively a name in `knownMealNames`, otherwise omitted; `address` is filled only from an explicit cue (\"new address:\", \"change address to\", \"deliver to\") followed by the rest of the line/paragraph, trimmed, or omitted if absent/ambiguous; `untilWeek` is the token after \"until\" matching ISO date `YYYY-MM-DD` or ISO week `YYYY-Www`, otherwise omitted; `weekHint` is `this_week` or `next_week` from those phrases when present. `hasPhoto` is `true` only when the reader answers the photo question true for a spoiled item; it is false for all other kinds and for a spoiled item with no photo.\n\n`src/reply.ts` contract:\n\n```ts\nexport type ReplyOutcome =\n  | { kind: \"applied\"; what: \"skip\"|\"pause\"|\"cancel\"|\"swap\"|\"address\" }\n  | { kind: \"deferred_after_cutoff\"; what: \"skip\"|\"pause\"|\"cancel\"|\"swap\"|\"address\"; effectiveDate: string }\n  | { kind: \"swap_refused_allergen\"; mealName: string; allergens: readonly string[] }\n  | { kind: \"missing_refunded\"; mealName: string; amountMinor: number }\n  | { kind: \"spoiled_credit\"; mealName: string; amountMinor: number }\n  | { kind: \"spoiled_photo_needed\"; mealName: string }\n  | { kind: \"awaiting_approval\" }\n  | { kind: \"approval_rejected\" }\n  | { kind: \"need_identifier\" }\n  | { kind: \"need_detail\"; detail: \"address\"|\"week\"|\"meal\" };\nexport const SIGN_OFF = \"The Larkspur Pantry team\";\nexport function formatMinor(amountMinor: number): string; // en-IE EUR, e.g. 1299 -> \"€12.99\"\nexport function composeReply(outcome: ReplyOutcome): string;\nexport function withSignOff(body: string): string;\n```\n\nEvery `composeReply` result is a short, warm, single-problem message, at most 2000 characters, ending with a blank line and exactly `The Larkspur Pantry team`. Templates state the concrete outcome (meal name, formatted amount, effective date, allergen refusal, photo request, approval status, missing reference) without echoing the full customer message or any address. `withSignOff` appends the exact sign-off once and never duplicates it; if body plus sign-off would exceed 2000, caller-supplied dynamic values are truncated first. Amounts are formatted only in replies; all decisions stay in minor units.",
+      "rule_ids": [
+        "R1",
+        "R3",
+        "R4",
+        "R5",
+        "R9"
+      ],
+      "behaviours": [
+        "Ticket text is read with explicit yes/no questions into exactly one of seven request kinds; zero or multiple true kinds returns unclear and never a guessed kind.",
+        "An undefined reader result is retried once with the same non-empty text and concrete questions; a second undefined yields unreadable, and an empty message never calls the reader.",
+        "Missing and spoiled complaints are distinguished; a spoiled complaint carries hasPhoto true only when the message says there is a photo, while a missing complaint never does.",
+        "Bare decimal money mentions such as 5.00 are recorded via findMoneyMentions as evidence only and never replace the recorded meal price as the compensation amount.",
+        "Swap target, address, and pause-until week are extracted only from explicit cues and known meal names/valid week tokens; absent or ambiguous values stay undefined so the flow asks rather than guesses.",
+        "Every customer reply is short, addresses the outcome directly, formats minor units as euro, and ends with the exact sign-off 'The Larkspur Pantry team', including refusal, photo-request and approval outcomes."
+      ],
+      "files": [
+        "src/ticket-reading.ts",
+        "src/reply.ts",
+        "test/ticket-reading.test.ts",
+        "test/reply.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "skip_read_with_concrete_questions",
+          "given": "text 'Please skip my box next week' and a reader that answers only skip true",
+          "when": "readTicketFacts runs",
+          "then": "status is read with kind skip and weekHint next_week, and every question passed to the reader names a customer request rather than an internal field"
+        },
+        {
+          "name": "unreadable_retries_exactly_once",
+          "given": "non-empty ticket text and a reader returning undefined twice",
+          "when": "readTicketFacts runs",
+          "then": "the reader is called twice with identical text and questions and the result is unreadable"
+        },
+        {
+          "name": "empty_text_never_calls_reader",
+          "given": "text '   ' and a spy reader",
+          "when": "readTicketFacts runs",
+          "then": "the reader is not called and the result is unreadable"
+        },
+        {
+          "name": "multiple_request_kinds_are_unclear",
+          "given": "a reader answering both cancel and address_change true",
+          "when": "readTicketFacts runs",
+          "then": "the result is unclear with reason multiple and kinds ['cancel','address_change'], with no facts returned"
+        },
+        {
+          "name": "missing_versus_spoiled_photo",
+          "given": "text 'My soup was missing' and text 'The soup arrived spoiled, photo attached'",
+          "when": "readTicketFacts runs with the corresponding reader answers",
+          "then": "the first is missing_item with hasPhoto false; the second is spoiled_item with hasPhoto true"
+        },
+        {
+          "name": "bare_decimal_is_evidence_not_price",
+          "given": "text 'I want 5.00 back for the missing meal' and known meal name 'Soup'",
+          "when": "readTicketFacts runs",
+          "then": "amountMentionMinor is 500 and the facts contain no compensation price field"
+        },
+        {
+          "name": "address_and_swap_extraction_requires_explicit_cue",
+          "given": "text 'Please change address to 4 Harbour Road, Cork' and text 'Swap the curry for the known meal Soup'",
+          "when": "readTicketFacts runs with knownMealNames ['Soup','Curry']",
+          "then": "address is '4 Harbour Road, Cork' and targetMeal is 'Soup'; a vague 'send something else' leaves targetMeal undefined"
+        },
+        {
+          "name": "reply_formats_amount_and_signs_off",
+          "given": "a missing_refunded outcome for Chilli with amountMinor 1299",
+          "when": "composeReply runs",
+          "then": "the reply mentions Chilli and €12.99, is at most 2000 characters, and ends with 'The Larkspur Pantry team'"
+        },
+        {
+          "name": "allergen_refusal_and_photo_request_replies",
+          "given": "a swap_refused_allergen outcome with milk and a spoiled_photo_needed outcome with Soup",
+          "when": "composeReply runs for each",
+          "then": "the refusal states the swap cannot be offered and names milk; the photo reply asks for a photo and mentions no money; both carry the exact sign-off"
+        }
+      ]
+    },
+    {
+      "title": "World effects, delivery flow, approvals and weekly packing report",
+      "body": "Create `src/effects.ts`, replace the placeholder in `src/flow.ts`, and add `test/effects.test.ts` and `test/flow.test.ts`. Import `decideTiming`, `isoWeekLabel`, `decideRemedy`, `checkMealSwap`, `approvalRequirements`, `resolveDuplicate` from `./desk.js`; `readTicketFacts` from `./ticket-reading.js`; `composeReply` from `./reply.js`; and `once` from `./once.js`. Tests use an in-memory journal or temp data dir and a recording fake World.\n\n**Exact client-tool rule for `src/effects.ts` and `src/flow.ts`:** every call goes through `world.call(name, args)` with only the exact tool name, fields and units in WORLD.md/AGENTS.md. Never send unknown fields, never send `undefined`, and never call a tool with a guessed id. Amounts to `payments_refund`, `payments_issue_credit` and `teamchat_request_approval` are integers in minor units (cents/pence); `teamchat_request_approval.amount` is `0` for a non-money change. Every changing call has a deterministic `idempotency_key` of 1–200 characters equal to its `once()` key and is executed inside `once(journal, key, ...)` so retries and duplicate deliveries repeat nothing. The complete tool map is: `helpdesk_get_ticket {ticket_id}`; `helpdesk_search {query}` (order id or customer id); `helpdesk_merge {ticket_id, into_ticket_id, idempotency_key}`; `helpdesk_reply {ticket_id, text, idempotency_key}`; `helpdesk_set_status {ticket_id, status, idempotency_key}` where status is one of open/pending/solved/closed; `orders_get {order_id}`; `orders_search {customer}`; `orders_get_subscription {subscription_id}`; `orders_update_address {order_id, address, idempotency_key}`; `payments_get {order_id}`; `payments_refund {order_id, amount, reason, idempotency_key}`; `payments_issue_credit {order_id, amount, reason, idempotency_key}`; `subscription_skip {subscription_id, week, idempotency_key}`; `subscription_pause {subscription_id, until_week, idempotency_key}`; `subscription_cancel {subscription_id, idempotency_key}`; `subscription_swap {subscription_id, meal, idempotency_key}`; `teamchat_request_approval {channel, subject, amount, reason, idempotency_key}`; `teamchat_get_approval {approval_id}`; `teamchat_post {channel, text, idempotency_key}`; `kitchen_get_cutoffs {}`; `kitchen_file_packing_report {week, summary, idempotency_key}`. Channels are exactly `#accounts` and `#office-orders`. Do not call `policy_*` for cutoffs, `ask_person`, `mark_build_complete` or `report_change_live` from the flow. Use `unwrapRecord` for tool answers and ignore unknown extra fields.\n\n`src/effects.ts` exports one adapter per operation, all taking `{world, journal}`: reads `getTicket`, `searchTickets`, `getOrder`, `searchOrders`, `getSubscription`, `getPayments`, `getCutoffs`, `getApproval`; writes `mergeTicket`, `replyTicket`, `setTicketStatus`, `updateAddress`, `skipBox`, `pauseUntil`, `cancelSubscription`, `swapMeal`, `refundCard`, `issueCredit`, `requestApproval`, `postTeam`, `filePackingReport`. Each write computes `key = stableKey(verb, ...identityParts)` (deterministic hash when longer than 200 chars), puts that exact value in `idempotency_key`, and wraps the call in `once`. Read calls are not wrapped. A `WorldError` with code `ticket_merged` on reply is treated as \"already merged, no reply\"; `exceeds_remaining` on refund is treated as a refusal, not retried and not partially reduced.\n\n`src/flow.ts` keeps `FlowDeps` and the existing `handleDelivery`/`handleWebhook` signatures. Journal record types:\n\n```ts\ninterface PlannedEffect {\n  tool: \"orders_update_address\"|\"subscription_skip\"|\"subscription_pause\"|\"subscription_cancel\"|\"subscription_swap\"|\"payments_refund\"|\"payments_issue_credit\";\n  orderId?: string; subscriptionId?: string; address?: string; week?: string; untilWeek?: string; meal?: string; amountMinor?: number; reason?: string;\n}\ninterface PendingAction {\n  canonicalTicketId: string; ticketId: string; customerId: string; orderId: string; subscriptionId?: string;\n  plan: PlannedEffect[]; effectiveDate?: string; deferUntil?: string;\n  approvals: { approvalId?: string; requirement: ApprovalRequirement; status: \"pending\"|\"approved\"|\"rejected\" }[];\n  successReply: ReplyOutcome; rejectReply: ReplyOutcome; replyOnSuccessSent?: boolean; done?: boolean;\n}\n```\n\nFlow contract:\n1. **Replay and hydration.** Read `journal.read<HandleResponse>(\"request\", request_id)` first and return it unchanged if present. For `kind === \"ticket.created\"`, require `ticket_id` from payload; read the ticket with `helpdesk_get_ticket` and its text before any intent call. Resolve the order id from payload/ticket, read `orders_get` and verify the order's customer matches the ticket customer and any ticket order id; missing or mismatched reference → reply `need_identifier`, set `pending`, no other effect. Search tickets for the order id with `helpdesk_search`, fetch candidates, map to `TicketRef`, and call `resolveDuplicate`. `already_merged` → return handled with no reply/effect. `merge` → call `helpdesk_merge` once for the new ticket into the canonical root (`helpdesk_merge` closes it), then read `decision:<canonicalId>`; return its recorded response or a summary saying it was merged, without repeating the action. Record `decision:<canonicalId>` for the first canonical ticket so a redelivery under a new `request_id` repeats no effect.\n2. **Facts and decision.** Read `kitchen_get_cutoffs` and build the `CutoffTable`; pass `orders_get` `delivered_at`/`tz` to `decideTiming`. Read the subscription via `orders_get_subscription` using the subscription id in the ticket/order (or found on the customer's orders); if a subscription action has no identifiable subscription, ask for the reference and leave `pending`. Read order lines to find the named meal and its recorded minor-unit price; if the text does not identify one unique affected meal, ask `need_detail` and stay `pending`. Call `readTicketFacts(text, deps.intent, {knownMealNames})` and pass the facts to the pure rules. `unclear`/`unreadable` after the reader's retry → leave `pending` for a person, no reply guessing and no money. For swaps, look up the target meal's allergens on the subscription/order data; `checkMealSwap` blocked → reply `swap_refused_allergen`, set `solved`, never call `subscription_swap`; unknown target or allergen data → leave pending for a person, never swap blind. For missing/spoiled, call `decideRemedy`; a photo request replies `spoiled_photo_needed` and sets `pending` with no money. Refund amount is the meal price; read `payments_get` and if the amount exceeds `remaining`, do not refund partially: leave `pending` for a person.\n3. **Cutoff and changes.** Before cutoff, a change targets the current box. At/after cutoff, `effectiveBoxDate` is the following week: reply with that date, do not alter the locked current order/box, and target the following week's box. `subscription_skip` receives the ISO week label (`isoWeekLabel(effectiveBoxDate)`) in `week`. `orders_update_address` updates the customer's next order for that delivery day/date (found through `orders_search` + `orders_get`), never the locked current order. `subscription_pause` uses the requested `untilWeek`; missing it → ask `need_detail` week, pending. `subscription_swap`, `subscription_cancel` and any change with no tool date parameter that cannot target the following week are journaled as `PendingAction` with `deferUntil` = effective date and executed by a `runDueActions(virtualNow)` pass at the start of each delivery and scheduled job only once that local date opens; they are never applied to the locked current box.\n4. **Approvals.** Compute `approvalRequirements` for the planned action with customer id, action, refund amount (if any), order `final_sale` and `gift_card`. If the list is non-empty, create one `teamchat_request_approval` per requirement (subject = canonical ticket id, amount = refund minor units or 0, channel from the requirement) with a deterministic key, store the returned approval ids in `pending:<canonicalId>`, set `pending`, reply `awaiting_approval`, and return status `deferred`. Execute no planned effect until every stored approval is approved. Upon `approval.decided`, extract `approval_id` (or match pending approvals by `subject`); call `teamchat_get_approval` and use its returned status, never trust the webhook body's status. Update that approval's status monotonically (rejected is terminal). If all are approved and none rejected, run `runDueActions`/execute the plan with effects each wrapped in `once`, send `successReply` once, set `solved` once, mark done, and return. If any is rejected, execute no effect, send `rejectReply` once, and leave `pending` for a person. Duplicate webhooks are safe because statuses are monotonic and every effect/reply/status uses `once`.\n5. **Statuses, replies and webhooks.** `pending` is used while awaiting customer detail, photo, approval or a person; `solved` only after the action and reply complete or a refusal/declined request is answered; `open` while being worked; duplicate merge closes the duplicate through `helpdesk_merge` and it receives no reply. Every customer reply comes from `composeReply` and is sent once on the canonical ticket. On `refund.settled`, idempotently record the settlement under `settlement:<refund/order identity>`; it moves no money and creates no second reply. Unknown webhook ids/events are acknowledged and ignored. If an effect call is refused with a non-retryable `WorldError`, record the refusal, move no money and leave the ticket pending for a person rather than guessing an alternative.\n6. **Packing report.** After each handled/refused canonical ticket, write a compact journal ledger entry under `report:<week>:<ticketId>` with delivery day, request kind, whether an effect ran, any approval, and money moved in minor units. For `kind === \"schedule.packing_report\"`, take `week` from payload or `isoWeekLabel` of the local virtual date, aggregate ledger counts by delivery day and request kind with remaining pending approvals, and call `kitchen_file_packing_report` once with `{week, summary, idempotency_key}`; summary is ≤2000 characters and contains no customer names or addresses. A repeat schedule under any request id files nothing new.",
+      "rule_ids": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9"
+      ],
+      "behaviours": [
+        "A ticket delivery is hydrated by ids, its text read before intent, and a duplicate ticket for the same customer and order is merged into the earliest ticket with no reply or second action; same request id or same canonical ticket under a new request id repeats no effect.",
+        "Before-cutoff changes apply once to the current box through the exact subscription/address tool fields; changes at or after the cutoff preserve the current box and target the following week, with any tool that cannot name that week deferred until its effective date.",
+        "Missing items call payments_refund and spoiled items with a photo call payments_issue_credit for exactly the recorded meal price in minor units; spoiled without a photo replies asking for a photo, moves no money and stays pending; a refund above remaining is never partially paid.",
+        "Approval gating: a non-office refund of 29,999 executes with no approval request, while 30,000 and 30,001 create Aoife's #accounts request and move no money; any office- change or money action creates Tomás's #office-orders request; an office refund at or above €300 creates both and waits for both.",
+        "Approval webhooks resume only when teamchat_get_approval confirms every required approval; an approved plan executes each effect, reply and solved status once, a rejection moves no money and replies once leaving pending, and duplicate approval or refund.settled webhooks have no further effect.",
+        "A swap whose target contains a declared allergen never calls subscription_swap and replies with the refusal; an unreadable or ambiguous request moves no money and stays pending; the weekly packing report job files one kitchen_file_packing_report per week from the journal ledger with a summary of at most 2000 characters."
+      ],
+      "files": [
+        "src/effects.ts",
+        "src/flow.ts",
+        "test/effects.test.ts",
+        "test/flow.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "routine_skip_calls_exact_tool_and_solves_once",
+          "given": "a Tuesday order delivered before the Sunday 18:00 cutoff and a skip ticket, dispatched twice under different request ids",
+          "when": "handleDelivery runs",
+          "then": "subscription_skip is called once with subscription_id, the effective ISO week in week and a stable idempotency_key; one reply and one solved status are sent; the second delivery performs no write"
+        },
+        {
+          "name": "after_cutoff_skip_targets_following_week",
+          "given": "the same Tuesday order and a skip ticket arriving at Sunday 18:00:00 Irish time",
+          "when": "handleDelivery runs",
+          "then": "the current box is untouched, subscription_skip receives the following week's label, and the reply states the following-week effective date"
+        },
+        {
+          "name": "duplicate_second_ticket_merges_and_acts_once",
+          "given": "an existing canonical ticket for order A-1 and a new second ticket for the same customer and A-1",
+          "when": "the second ticket is delivered after the first was handled",
+          "then": "helpdesk_merge is called once with ticket_id=second and into_ticket_id=first; the second ticket gets no helpdesk_reply and no second refund or change"
+        },
+        {
+          "name": "refund_threshold_effects_29999_30000_30001",
+          "given": "three non-office missing-meal tickets with recorded meal prices 29999, 30000 and 30001",
+          "when": "each handleDelivery runs",
+          "then": "29999 calls payments_refund with amount 29999 immediately; 30000 and 30001 call no payments_refund and each creates one #accounts approval request for Aoife with the matching amount in minor units"
+        },
+        {
+          "name": "office_refund_needs_both_approvals_before_money",
+          "given": "an office-5 customer with a missing meal priced 30000",
+          "when": "handleDelivery runs, then approval.decided webhooks for Tomás only and then Aoife arrive",
+          "then": "two requests are created (#office-orders for Tomás and #accounts for Aoife); no refund happens after the first approval; after the second, payments_refund is called once for 30000, followed by one reply and solved"
+        },
+        {
+          "name": "approval_rejection_and_duplicate_webhook",
+          "given": "a pending office change approval and a teamchat_get_approval answer of rejected",
+          "when": "the same approval.decided webhook is delivered twice",
+          "then": "no subscription/address tool is called, one approval_rejected reply is sent, the ticket stays pending, and the second webhook sends nothing"
+        },
+        {
+          "name": "spoiled_photo_request_versus_credit",
+          "given": "two spoiled-meal tickets priced 1599 for the same customer: one says photo attached, one has no photo",
+          "when": "both are handled",
+          "then": "the photo case calls payments_issue_credit once with amount 1599 and solves; the no-photo case calls no payment tool, replies asking for a photo and stays pending"
+        },
+        {
+          "name": "allergen_swap_is_refused_without_tool_call",
+          "given": "a subscription declaring milk and a swap target meal containing milk",
+          "when": "handleDelivery runs",
+          "then": "subscription_swap is never called; the customer is told the swap cannot be offered and the ticket is solved"
+        },
+        {
+          "name": "weekly_packing_report_is_filed_once",
+          "given": "a Monday 09:00 schedule.packing_report delivery for week 2026-W51 after two handled tickets and one pending approval",
+          "when": "the same job is delivered twice under different request ids",
+          "then": "kitchen_file_packing_report is called once with week 2026-W51, a summary within 2000 characters counting the two handled requests and one pending approval, and a stable idempotency_key"
+        }
+      ]
+    }
+  ]
+}

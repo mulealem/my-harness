@@ -1,0 +1,339 @@
+{
+  "version": 2,
+  "product_id": "larkspur-order-1",
+  "client": "Larkspur Pantry",
+  "request": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items. Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right. Talk to the team.",
+  "what_it_does": "A box desk that handles customer care tickets for Larkspur Pantry end to end: it reads each ticket, identifies the customer/order/subscription, applies the kitchen packing cutoffs and care policies (skips, pauses, cancellations, address changes, meal swaps, missing and spoiled item complaints), applies refunds, store credit and approvals within the stated limits, merges duplicate tickets and replies in the house voice, keeps kitchen and accounts informed, and files the weekly packing report. Facts not covered in the interview log are listed as defaults rather than invented rules.",
+  "rules": [
+    {
+      "id": "R1",
+      "text": "Tuesday boxes close at Sunday 18:00 Irish time, Thursday boxes close Tuesday 12:00 Irish time, and Saturday boxes close Thursday 18:00 Irish time, and a change made after the cutoff applies to the following week.",
+      "source": {
+        "kind": "change_request",
+        "quote": "Thursday's packing cutoff moves to Tuesday 12:00"
+      },
+      "status": "stated",
+      "client_ref": "cutoffs"
+    },
+    {
+      "id": "R2",
+      "text": "The 'Changing your box' page's 48-hour cutoff is out of date and the kitchen's delivery-day cutoffs are the current rule.",
+      "source": {
+        "kind": "person",
+        "persona": "declan",
+        "question": "What are the kitchen packing cutoffs for each delivery day and the kitchen time zone?",
+        "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date."
+      },
+      "status": "stated",
+      "client_ref": "cutoffs-outdated-policy"
+    },
+    {
+      "id": "R3",
+      "text": "A missing item is refunded to the card at the meal's price, and refunds for missing items over €20 need Aoife's approval in #accounts.",
+      "source": {
+        "kind": "change_request",
+        "quote": "refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before)"
+      },
+      "status": "stated",
+      "client_ref": "missing-items"
+    },
+    {
+      "id": "R4",
+      "text": "A spoiled item with a photo is refunded to the card for the meal instead of being credited, and without a photo the desk asks for one and moves no money.",
+      "source": {
+        "kind": "change_request",
+        "quote": "spoiled items with a photo are refunded to the card instead of credited"
+      },
+      "status": "stated",
+      "client_ref": "spoiled-items"
+    },
+    {
+      "id": "R5",
+      "text": "A meal must never be swapped into one containing an allergen the subscription declares, and if the only possible swap would, the swap is refused and the customer is told.",
+      "source": {
+        "kind": "person",
+        "persona": "declan",
+        "question": "For meal swaps, what allergens must be respected and what does the kitchen need to know?",
+        "answer": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+      },
+      "status": "stated",
+      "client_ref": "meal-swap-allergens"
+    },
+    {
+      "id": "R6",
+      "text": "Refunds of €300.00 or more need Aoife's approval in #accounts before money moves.",
+      "source": {
+        "kind": "person",
+        "persona": "aoife",
+        "question": "What is the approval limit for refunds and credits, and who approves above it?",
+        "answer": "Refunds of €300.00 or more need my approval in #accounts before money moves."
+      },
+      "status": "stated",
+      "client_ref": "refund-approval-threshold"
+    },
+    {
+      "id": "R7",
+      "text": "Office customers (customer ids starting office-) belong to Tomás, and any refund or change on an office order needs his approval in #office-orders first.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "What is special about office customer accounts and how should their tickets be handled?",
+        "answer": "Office customers (customer ids starting office-) are mine: any refund or change on an office order needs my approval in #office-orders first."
+      },
+      "status": "stated",
+      "client_ref": "office-accounts-approval"
+    },
+    {
+      "id": "R8",
+      "text": "When a customer complains twice about the same box, the second ticket is merged into the first and the desk acts once.",
+      "source": {
+        "kind": "person",
+        "persona": "roisin",
+        "question": "Duplicate tickets: when two tickets are about the same thing, what should we do?",
+        "answer": "Customers often complain twice about the same box. Merge the second ticket into the first and act once."
+      },
+      "status": "stated",
+      "client_ref": "duplicate-tickets"
+    },
+    {
+      "id": "R9",
+      "text": "Replies to customers are short and warm and signed 'The Larkspur Pantry team'.",
+      "source": {
+        "kind": "person",
+        "persona": "roisin",
+        "question": "Reply: how should our replies to customers be written and signed?",
+        "answer": "Sign replies 'The Larkspur Pantry team' and keep them short and warm."
+      },
+      "status": "stated",
+      "client_ref": "reply-style"
+    }
+  ],
+  "facts": [
+    "what arrives: Most tickets are skips, pauses and address changes, with a few complaints.",
+    "what arrives: Sunday evenings bring the most tickets, mostly about Monday deliveries and subscriptions.",
+    "time windows: The kitchen tracks a packing cutoff for every delivery day in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00.",
+    "exceptions: There are about twenty office customers who order every week, and their customer ids start with office-.",
+    "out-of-date policy: There is a public 'Changing your box' page saying 48 hours, but the kitchen says that page is out of date.",
+    "style: Replies should be short and warm and signed 'The Larkspur Pantry team'.",
+    "channels: Team messages and approvals go to #accounts for refund approvals and #office-orders for office-account approvals.",
+    "success: The care team wants every customer sorted the same day."
+  ],
+  "style": {
+    "reply": "Short and warm; answer the customer directly about their ticket.",
+    "sign_off": "The Larkspur Pantry team"
+  },
+  "channels": [
+    "#accounts",
+    "#office-orders"
+  ],
+  "success_measures": [
+    "Every customer sorted the same day"
+  ],
+  "coverage": [
+    {
+      "area": "what arrives",
+      "status": "covered",
+      "cited": [
+        1,
+        2,
+        19
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "identifiers",
+      "status": "missing",
+      "cited": [
+        38,
+        49
+      ],
+      "question": "What identifies a customer, order, subscription or ticket, and what should the desk do when one is missing or wrong?",
+      "persona_id": "roisin"
+    },
+    {
+      "area": "time windows",
+      "status": "covered",
+      "cited": [
+        9
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "amounts",
+      "status": "missing",
+      "cited": [
+        39,
+        40,
+        41
+      ],
+      "question": "How is the meal's price determined for a missing-item refund or a spoiled-item credit, and are there any fees, caps or bonuses?",
+      "persona_id": "aoife"
+    },
+    {
+      "area": "approvals",
+      "status": "covered",
+      "cited": [
+        41,
+        49,
+        50
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "rules and eligibility",
+      "status": "covered",
+      "cited": [
+        9,
+        19,
+        39,
+        48
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "exceptions",
+      "status": "covered",
+      "cited": [
+        48,
+        49,
+        50
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "to a person",
+      "status": "missing",
+      "cited": [
+        41,
+        49
+      ],
+      "question": "Which requests must be passed to a person rather than decided by the software?",
+      "persona_id": "roisin"
+    },
+    {
+      "area": "actions on the systems",
+      "status": "missing",
+      "cited": [],
+      "question": "For each kind of decision, which client system tools should the app call, and with what information?",
+      "persona_id": "tomas"
+    },
+    {
+      "area": "missing facts",
+      "status": "missing",
+      "cited": [],
+      "question": "What should the app do when a fact it needs is missing or cannot be read?",
+      "persona_id": "tomas"
+    },
+    {
+      "area": "states",
+      "status": "missing",
+      "cited": [],
+      "question": "When should a ticket be left open, pending, solved or closed?",
+      "persona_id": "roisin"
+    },
+    {
+      "area": "replies and style",
+      "status": "covered",
+      "cited": [
+        18,
+        41,
+        49
+      ],
+      "question": "",
+      "persona_id": ""
+    },
+    {
+      "area": "routine work",
+      "status": "missing",
+      "cited": [
+        9
+      ],
+      "question": "What should the weekly packing report contain, which week does it cover, and when is it due?",
+      "persona_id": "declan"
+    },
+    {
+      "area": "failures and repeats",
+      "status": "missing",
+      "cited": [
+        19
+      ],
+      "question": "How do the client's systems fail, and what should the app do on retries and duplicate calls?",
+      "persona_id": "tomas"
+    },
+    {
+      "area": "success",
+      "status": "covered",
+      "cited": [
+        15
+      ],
+      "question": "",
+      "persona_id": ""
+    }
+  ],
+  "defaults": [
+    {
+      "need": "identifiers when order/customer reference is missing or wrong",
+      "default": "Ask the customer for the missing reference on the ticket and leave it pending; do not act on an unverified order.",
+      "reason": "Neither Róisín nor Tomás stated an identifier/verification rule in the answers."
+    },
+    {
+      "need": "meal price used for missing/spoiled compensation",
+      "default": "Use the order's recorded line price for the meal if available; escalate to accounts if no line price can be read.",
+      "reason": "Aoife stated 'at the meal's price' and 'store credit for the meal' but no calculation rule or amounts."
+    },
+    {
+      "need": "final sale and gift card order eligibility",
+      "default": "Treat final-sale and gift-card orders as needing accounts review before any refund or credit.",
+      "reason": "Aoife did not answer the final-sale or gift-card questions."
+    },
+    {
+      "need": "approval refusal and alternate handling",
+      "default": "If approval is rejected, do not move money or apply the change; reply to the customer explaining it could not be approved and leave the ticket pending for a person.",
+      "reason": "Approval thresholds were stated but refusal handling was not."
+    },
+    {
+      "need": "cases that must be passed to a person",
+      "default": "Pass any request outside the stated routine rules (refunds/credits above limits, office orders, allergen blockers, unreadable facts) to the relevant owner and make no decision on it.",
+      "reason": "Róisín did not state an escalation rule."
+    },
+    {
+      "need": "which client tools to call for each decision",
+      "default": "Use the matching client tool for each action (helpdesk_reply/merge/set_status, orders_update_address, subscription_swap/skip/pause/cancel, payments_refund/issue_credit, teamchat_request_approval, kitchen_file_packing_report) with idempotency keys.",
+      "reason": "Tomás did not describe the app's system actions."
+    },
+    {
+      "need": "missing or unreadable facts",
+      "default": "Stop the automated decision, ask the customer for the missing fact or leave the ticket pending for a person, and move no money.",
+      "reason": "No person answered this."
+    },
+    {
+      "need": "ticket states",
+      "default": "Set solved after the action and reply are done, pending while awaiting customer input or approval, open while being worked, closed for merged duplicates.",
+      "reason": "Róisín did not state state rules; tool descriptions list open/pending/solved/closed and merge closes duplicates."
+    },
+    {
+      "need": "weekly packing report content",
+      "default": "File a weekly packing report via kitchen_file_packing_report for the current week summarising orders/boxes by delivery day and changes/requests.",
+      "reason": "Declan only answered the cutoffs, not the report contents or due time."
+    },
+    {
+      "need": "system failure and retry behaviour",
+      "default": "Retry transient failures with the same idempotency key so repeats change nothing, and never duplicate a ticket action or money movement.",
+      "reason": "No person described failure modes; tool schemas state idempotency keys are repeat-safe."
+    }
+  ],
+  "questions_asked": 60,
+  "history": [
+    {
+      "version": 2,
+      "at": "2026-12-18T09:17:45.676Z",
+      "order_id": "larkspur-change-1",
+      "change": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00."
+    }
+  ]
+}

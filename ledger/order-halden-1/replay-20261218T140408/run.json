@@ -1,0 +1,57 @@
+{
+ "sim_hours_run_id": null,
+ "scenario": "halden-trail (local replay of the recorded shift; not a Sim Hours run)",
+ "product_id": "order-halden-1",
+ "record_home": "run/halden-last-20261218-140408",
+ "sim_hours_composite_score": null,
+ "score_source": "not graded: local replay",
+ "order_received_at": "2026-12-18T14:04:11.650Z",
+ "token_expires_at": null,
+ "window_utc": [
+  "2026-12-18T14:04:00",
+  "2026-12-18T15:36:00"
+ ],
+ "harness": "claude-agent-sdk",
+ "model": "deepseek-flash",
+ "records": {
+  "stages": 61,
+  "releases": 4,
+  "orders": 2,
+  "llm_calls": 476,
+  "world_calls": 391,
+  "tool_calls": 399,
+  "deliveries": 54
+ },
+ "sim_hours_contract_check_items_in_window": 0,
+ "llm_calls": {
+  "count": 476,
+  "cost_usd": 0.9714,
+  "prompt_tokens": 96349967,
+  "output_tokens": 901417
+ },
+ "segments_model_calls": 476,
+ "segments_cost_usd": 0.9713,
+ "deliveries": {
+  "count": 54,
+  "by_status": {
+   "handled": 47,
+   "deferred": 7
+  },
+  "by_version": {
+   "1.0.0": 28,
+   "1.1.0": 26
+  }
+ },
+ "world_calls": {
+  "count": 391,
+  "errors": 0,
+  "error_codes": {}
+ },
+ "issues": 23,
+ "issues_closed": 23,
+ "product_commits": 54,
+ "product_commit_identities": [
+  "TRP Harness <harness@trp-sdk.invalid>"
+ ],
+ "note": "Files with the harness's own names are row-filtered copies of the run's ledger. run.json, orders_received.jsonl, stage_summary.json and verify_rounds.json are derived here. llm_messages.jsonl (raw prompts) is not copied."
+}

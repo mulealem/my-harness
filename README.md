@@ -1,20 +1,22 @@
 # TRP delivery harness — Claude Agent SDK alternative
 
-An independent alternative to `/root/trp_week_2`, built from scratch on the **Claude Agent SDK**
+An independent delivery harness built from scratch on the **Claude Agent SDK**
 (`@anthropic-ai/claude-agent-sdk`, Claude Code's agent runtime) with **one model for every LLM
 call: `deepseek-flash`** (DeepSeek's Anthropic-compatible endpoint). It is scenario-agnostic: no
 code, prompt, template or test knows the Halden returns desk. Rules, tools, deliveries and domain
 come from each client's world at run time.
 
-The old harness is untouched and remains the fallback; only one relay worker talks to the Sim
-Hours endpoint at a time.
+Only one relay worker may talk to a Sim Hours endpoint at a time; the worker script refuses to
+start beside another one.
 
 ## Requirements
 
 - Node 22 (`>=22`), Docker with the socket available.
-- `/root/.config/trp/secrets.env` with `DEEPSEEK_API_KEY` (read at runtime; never in the repo, a
-  container, a log or the ledger).
-- `/root/.config/trp/simhours_relay.env` with `RELAY_KEY` for a Sim Hours relay worker.
+- A secrets file with `DEEPSEEK_API_KEY` (default `/root/.config/trp/secrets.env`, override with
+  `TRP_SECRETS`). It is read at runtime and never reaches the repository, a container, a log or
+  the ledger.
+- A relay file with `RELAY_KEY` for a Sim Hours relay worker (default
+  `/root/.config/trp/simhours_relay.env`, override with `TRP_RELAY_ENV`).
 - Builder image (built once, contains Node 22 + the SDK and its bundled Claude Code CLI):
   `docker build -t trp-sdk-builder:dev -f docker/builder.Dockerfile .`
 
@@ -30,13 +32,15 @@ npm start                     # the front door (MCP over Streamable HTTP) on POR
 npm run kill                  # writes state/KILL: the gateway refuses every later model call
 ```
 
-Sim Hours relay worker (outbound only; fresh home per run; secrets sourced by the shell wrapper):
+Sim Hours relay worker (outbound only; a fresh home per run; the wrapper reads the relay file):
 
 ```bash
-set -a; . /root/.config/trp/simhours_relay.env; set +a
-HARNESS_HOME=/root/trp_generic/run/<run-name> TRANSPORT=relay BUDGET_USD=2 \
-  node dist/src/main.js
+npm run build
+BUDGET_USD=25 ./scripts/relay-worker.sh      # HARNESS_HOME defaults to run/relay-<utc time>
 ```
+
+To re-enter an order that failed on a transient harness error while its run is still open:
+`HARNESS_HOME=<the same home> RESUME_ORDER_ID=<order id> ./scripts/relay-worker.sh`.
 
 ## What happens to an order
 
@@ -122,7 +126,7 @@ After one Sim Hours attempt, replay that capture locally against a fresh harness
 another attempt:
 
 ```bash
-CAPTURE_HOME=/root/trp_generic/run/<attempt-home> BUDGET_USD=10 \
+CAPTURE_HOME=<attempt-home> BUDGET_USD=10 \
   node tools/replay-capture/run.mjs
 ```
 
@@ -160,6 +164,40 @@ route or DNS to the internet), is read-only root, drops capabilities, runs as ui
 only the product directory, the harness `node_modules` read-only and a persisted agent home, and
 hides `.git` with an empty tmpfs.
 
+## Registered coding harnesses and models
+
+One of each. `describe` answers `harnesses: ["claude-agent-sdk"]` and `models: ["deepseek-flash"]`
+(`src/frontdoor/frontdoor.ts`). The SDK is the only agent runtime; `deepseek-flash` (DeepSeek's
+Anthropic-compatible endpoint) is the only model, and the gateway rewrites any other model name
+(`src/llm/gateway.ts`). Discovery, architect, builder, verifier and the product's intent reader all
+use it.
+
+## Credit
+
+- **Own work:** everything under `src/`, `templates/`, `tools/`, `test/`, `docker/` and `scripts/`,
+  and the documents. The harness's prompts and layout borrow ideas from the tools listed below, but
+  no code was copied from them.
+- **Reused as dependencies:** `@anthropic-ai/claude-agent-sdk` (Anthropic; the agent runtime and
+  its bundled Claude Code CLI), `@modelcontextprotocol/sdk` (MCP client and server), `zod`,
+  `typescript`. See `package.json`.
+- **External specifications followed:** the Sim Hours Factory contract v1 and relay protocol, and
+  the App Contract shape (health, handle, webhook) that generated products implement.
+- **Records:** `tools/export_records.py` (Python standard library only) copies run records into
+  this repository; the presentation in `docs/` was generated with `pptxgenjs`.
+
+## Records in this repository
+
+| Path | What it holds |
+|---|---|
+| `ledger/<product>/<run>/` | every stage run: `stages.jsonl`, `releases.jsonl`, `orders.jsonl`, `tool_calls.jsonl`, `llm_calls.jsonl`, `world_calls.jsonl`, plus the product's commit list and the derived `run.json`, `stage_summary.json`, `verify_rounds.json` |
+| `conversations/` | the question-and-answer logs that produced each mold |
+| `deliveries/<run>.jsonl` | each delivery served in each Sim Hours run: request id, version, status, times |
+| `molds/<product>/<run>/` | the mold, the issues, the plan and architecture notes of each product |
+| `RELEASES.md`, `RESULTS.md`, `CLAIMS.md` | releases, cost and time per stage and per change, routing changes, claims and known gaps |
+
+`python3 -I tools/export_records.py --summary` re-creates them from run homes and prints the
+tables in `RESULTS.md`.
+
 ## Lessons from popular coding agents that are built in
 
 - **Claude Code/SDK**: preset coding-agent prompt + `AGENTS.md`; Read-before-Edit, exact-match Edit;
@@ -183,8 +221,8 @@ hides `.git` with an empty tmpfs.
 - The app kit is a transport/journal/world-client kit; the product's domain logic is always
   generated by the agents from the mold and the client's tools. A placeholder flow answers
   `rejected` until the builder replaces it.
-- There is no local examiner/holdout gate in this alternative (the old harness's examiner and gate
-  are Halden-specific). The harness's own gates are: harness-run product tests per issue, an
+- There is no local examiner with sealed hold-out checks (the first harness's examiner and gate are
+  Halden-specific). The harness's own gates are: harness-run product tests per issue, an
   independent verifier session per rule, and the contract smoke test before traffic. Sim Hours
   grades the live run.
 - Builds are sequential within one builder session; parallel issue waves (clones + integrator)

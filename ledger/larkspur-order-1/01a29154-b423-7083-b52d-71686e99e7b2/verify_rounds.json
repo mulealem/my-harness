@@ -1,0 +1,152 @@
+{
+ "method": "One entry per verifier run: its result line in stages.jsonl and the issues it opened (stage: verify in the issue front matter). The harness rejects a verdict set that does not give every requested rule exactly one verdict (src/stages/verify.ts).",
+ "rounds": [
+  {
+   "verified_at": "2026-12-20T03:13:35.637Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-20T03:13:35.643Z",
+   "result": "fail",
+   "summary": "not met: R2:not_met, R5:not_met, R7:not_met; 7 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "5",
+     "title": "Swap chooses from every mentioned meal instead of the requested replacement, so unsafe swaps are not refused",
+     "rules": [
+      "R5"
+     ]
+    },
+    {
+     "id": "6",
+     "title": "After-cutoff cancellations are queued and never drained; approved office cancellations ignore the cutoff",
+     "rules": [
+      "R2"
+     ]
+    },
+    {
+     "id": "7",
+     "title": "Computed refunds/credits above remaining are handed off instead of capped to remaining",
+     "rules": [
+      "R7",
+      "R8"
+     ]
+    },
+    {
+     "id": "8",
+     "title": "Whole-box non-delivery, unnamed claims and allergen-in-meal reports are not remedied",
+     "rules": [
+      "R7"
+     ]
+    },
+    {
+     "id": "9",
+     "title": "Quantity parsing misreads 'N x price' after the item and never caps at ordered quantity",
+     "rules": [
+      "R7"
+     ]
+    },
+    {
+     "id": "10",
+     "title": "Ticket hydration requires subscription and payments records for every request",
+     "rules": [
+      "R2",
+      "R7"
+     ]
+    },
+    {
+     "id": "11",
+     "title": "Photo detection ignores attachment fields and misses some negative wording",
+     "rules": [
+      "R8",
+      "R9"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-20T03:37:39.789Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-20T03:37:39.794Z",
+   "result": "fail",
+   "summary": "not met: R2:not_met, R5:not_met, R7:not_met, R10:not_met; 7 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "12",
+     "title": "After-cutoff cancel/swap changes can remain queued forever and the customer gets no reply",
+     "rules": [
+      "R2"
+     ]
+    },
+    {
+     "id": "13",
+     "title": "Swap replacement parsing misreads 'instead of'/'rather than'/'in place of' phrasing and fails to refuse an allergen replacement",
+     "rules": [
+      "R5"
+     ]
+    },
+    {
+     "id": "14",
+     "title": "Complaint quantity is taken from another item's count",
+     "rules": [
+      "R7"
+     ]
+    },
+    {
+     "id": "15",
+     "title": "Item matching selects every line sharing a word instead of the named meal",
+     "rules": [
+      "R7"
+     ]
+    },
+    {
+     "id": "16",
+     "title": "Whole-box non-delivery duplicate tickets are never merged",
+     "rules": [
+      "R10"
+     ]
+    },
+    {
+     "id": "17",
+     "title": "Duplicate first-ticket selection can merge the first ticket into the second",
+     "rules": [
+      "R10"
+     ]
+    },
+    {
+     "id": "18",
+     "title": "Already-merged tickets are processed and ticket_merged is not handled",
+     "rules": [
+      "R10"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-20T04:00:56.890Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-20T04:00:56.897Z",
+   "result": "fail",
+   "summary": "not met: R7:not_met; 1 problems",
+   "rules_judged": null,
+   "issues_opened": []
+  },
+  {
+   "verified_at": "2026-12-20T04:24:57.396Z",
+   "order_id": "larkspur-change-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-20T04:24:57.405Z",
+   "result": "pass",
+   "summary": "all 3 rules met",
+   "rules_judged": 0,
+   "issues_opened": []
+  }
+ ]
+}

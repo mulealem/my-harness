@@ -1,0 +1,487 @@
+{
+  "version": 2,
+  "product_id": "order-halden-1",
+  "client": "Halden Trail",
+  "request": "We sell outdoor gear online and get about 400 return and refund requests a week. We want software that reads each request, checks the order, applies our returns policy, refunds or offers credit or an exchange, asks the customer when something is missing, and passes the odd ones to my team. Any refund over our approval limit needs one of us to approve it in our team chat first. Every decision should say which part of the policy it rests on. We measure success by how many routine tickets close without my team touching them, with zero refunds that break the policy.",
+  "what_it_does": "Halden Trail's return-and-refund assistant receives ticket.created webhook deliveries (and the nightly schedule.daily_summary trigger), reads the ticket and the matching order, identifies the order by order number or exact email, and applies the numbered returns policy (R1–R12) to each request. For an eligible within-30-day unused item it refunds the price paid to the original payment method; for late returns (days 31–60) it offers store credit or an exchange; for defects it offers a replacement first and refunds in full if out of stock or declined; final-sale items are refused unless defective; damaged/wrong/defective returns get a free label and shipping refund, while other returns have the shipping fee withheld and an $8 label fee deducted once; gift orders get store credit only; kit parts are refunded by the pro-rata formula; refunds or credits above $250 are sent to #refund-approvals and nothing is paid until approval.decided arrives; injury/safety, legal threats, open disputes, and customers with more than 3 returns in 90 days are handed to a person with no decision by the software. When the identifier is missing it asks the customer and leaves the ticket waiting_on_customer; it replies citing the clause and signed \"Halden Trail Support\", sets solved/waiting_on_customer/with_person, uses idempotency keys on every money call and ticket action, and posts a daily 18:00 summary on working days to #support-desk. All client tool calls are the schemas recorded in api_notes.",
+  "rules": [
+    {
+      "id": "R1",
+      "text": "Rule R1: unused items in original condition returned within 30 days of delivery get a full refund to the original payment method, with the day of delivery counted as day 0 so day 30 is inside the window and day 31 is outside; orders delivered from November 15 to December 31 get 45 days for a full refund, with the day of delivery counted as day 0 so day 45 is inside the window and day 46 is outside.",
+      "source": {
+        "kind": "change_request",
+        "quote": "Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30."
+      },
+      "status": "stated",
+      "client_ref": "R1"
+    },
+    {
+      "id": "R2",
+      "text": "Prices include tax.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What is the return window — how many days from delivery can a customer return an item, and is the last day included?",
+        "answer": "R1 Return window: unused items in original condition returned within 30 days of delivery get a full refund to the original payment method. The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax."
+      },
+      "status": "stated",
+      "client_ref": "R1"
+    },
+    {
+      "id": "R3",
+      "text": "Rule R2/R3: unused items returned after the applicable full refund window through day 60 get store credit or an exchange, not a refund; that is day 31 through day 60 for orders delivered outside November 15 to December 31, and day 46 through day 60 for orders delivered from November 15 to December 31.",
+      "source": {
+        "kind": "change_request",
+        "quote": "Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30."
+      },
+      "status": "stated",
+      "client_ref": "R2"
+    },
+    {
+      "id": "R4",
+      "text": "Rule R2: after day 60 there is no return unless rule R3 applies.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about returns that arrive after the 30-day window — late returns?",
+        "answer": "R2 Late returns: unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies."
+      },
+      "status": "stated",
+      "client_ref": "R2"
+    },
+    {
+      "id": "R5",
+      "text": "Rule R3: an item defective in normal use is covered for 1 year from delivery, whether worn or not.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about defective or damaged items?",
+        "answer": "R3 Defects: an item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full."
+      },
+      "status": "stated",
+      "client_ref": "R3"
+    },
+    {
+      "id": "R6",
+      "text": "Rule R3: for a defect, offer a replacement first, and if it is out of stock or declined, refund the item in full.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about defective or damaged items?",
+        "answer": "R3 Defects: an item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full."
+      },
+      "status": "stated",
+      "client_ref": "R3"
+    },
+    {
+      "id": "R7",
+      "text": "Rule R4: final-sale items cannot be returned unless they are defective.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about non-returnable or clearance items?",
+        "answer": "R4 Final sale: final-sale items cannot be returned unless defective."
+      },
+      "status": "stated",
+      "client_ref": "R4"
+    },
+    {
+      "id": "R8",
+      "text": "Rule R5: when the return is Halden Trail's error (wrong item, damaged on arrival, or defective), the return label is free and the original shipping fee is refunded.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "When an item is refunded, is the shipping fee refunded too, and under what conditions?",
+        "answer": "Rule R5, shipping: when the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return."
+      },
+      "status": "stated",
+      "client_ref": "R5"
+    },
+    {
+      "id": "R9",
+      "text": "Rule R5: otherwise the original shipping fee is not refunded and an $8 label fee is deducted once per return.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "When an item is refunded, is the shipping fee refunded too, and under what conditions?",
+        "answer": "Rule R5, shipping: when the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return."
+      },
+      "status": "stated",
+      "client_ref": "R5"
+    },
+    {
+      "id": "R10",
+      "text": "Refunds go to the original payment method, never to another card and never in cash.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "What does the policy say about items that are worn or not in original condition?",
+        "answer": "Refunds go to the original payment method. Never to another card, never in cash."
+      },
+      "status": "stated"
+    },
+    {
+      "id": "R11",
+      "text": "Rule R8: a gift recipient gets store credit only.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about gift orders?",
+        "answer": "R8 Gifts: a gift recipient gets store credit only."
+      },
+      "status": "stated",
+      "client_ref": "R8"
+    },
+    {
+      "id": "R12",
+      "text": "Rule R9: a return needs an order number or an email that matches the order, and without either the software asks the customer and takes no other action.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What should the software do when a request is missing an order number or customer identifier?",
+        "answer": "R9 Identification: a return needs an order number or an email that matches the order. Without either, ask the customer and take no other action."
+      },
+      "status": "stated",
+      "client_ref": "R9"
+    },
+    {
+      "id": "R13",
+      "text": "Rule R10: any single refund or credit above $150 waits for approval in #refund-approvals, while $150 exactly does not.",
+      "source": {
+        "kind": "change_request",
+        "quote": "the approval limit drops to $150"
+      },
+      "status": "stated",
+      "client_ref": "R10"
+    },
+    {
+      "id": "R14",
+      "text": "Rule R10: the software asks for approval in the team chat and waits for the decision before any money moves.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "What is the refund approval limit, and what happens exactly at the limit and just above it?",
+        "answer": "Rule R10, approval: any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not. Ask for it in the team chat and wait for the decision before any money moves."
+      },
+      "status": "stated",
+      "client_ref": "R10"
+    },
+    {
+      "id": "R15",
+      "text": "Rule R11: an injury or safety incident, a legal threat, an open payment dispute, or more than 3 returns by the same customer in the last 90 days is handed to a person and the software makes no decision at all.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What are all the numbered rules (R1 through R11) in the returns policy, and what topic does each cover?",
+        "answer": "Rule R11, hand to a person: an injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. On those the software makes no decision at all."
+      },
+      "status": "stated",
+      "client_ref": "R11"
+    },
+    {
+      "id": "R16",
+      "text": "More than 3 returns by the same customer in the last 90 days goes to a person as part of R11, using the help desk's customer-returns lookup for the count.",
+      "source": {
+        "kind": "person",
+        "persona": "tomas",
+        "question": "What does the policy say about repeated returns by the same customer — the return limit?",
+        "answer": "Repeat refunds are a risk. More than 3 returns by the same customer in the last 90 days goes to a person (that is part of R11). The help desk's customer-returns lookup gives you the count."
+      },
+      "status": "stated",
+      "client_ref": "R11"
+    },
+    {
+      "id": "R17",
+      "text": "Rule R12: a returned kit part is refunded at the kit price times the part's list price divided by the sum of the kit's list prices.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What does the policy say about kits — how is a returned kit or kit part handled?",
+        "answer": "R12 Kits: a returned kit part is refunded at kit price times part list price divided by the sum of the kit's list prices."
+      },
+      "status": "stated",
+      "client_ref": "R12"
+    },
+    {
+      "id": "R18",
+      "text": "Customer replies are plain and short, name the clause the decision rests on (such as R1 or R5), and end with the sign-off Halden Trail Support.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "How should a reply to a customer read, and how should it be signed?",
+        "answer": "Replies are plain and short, name the clause the decision rests on (like R1 or R5), and end with the sign-off \"Halden Trail Support\"."
+      },
+      "status": "stated"
+    },
+    {
+      "id": "R19",
+      "text": "At 18:00 every working day the software posts a summary of that day's tickets to #support-desk in the team chat, showing how many came in, how many closed without the team, and how many are with the team.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "What is the daily summary — what does it contain, when does it run, and where does it go?",
+        "answer": "One routine: at 18:00 every working day post a summary of that day's tickets to #support-desk in the team chat. How many came in, how many closed without us, how many are with the team. Nothing fancy."
+      },
+      "status": "stated"
+    },
+    {
+      "id": "R20",
+      "text": "A ticket's status is solved once the decision is done, waiting_on_customer when the software asked the customer something (an identification or whether they want credit or an exchange), and with_person when it goes to the team.",
+      "source": {
+        "kind": "person",
+        "persona": "ivy",
+        "question": "When the software resolves a ticket, what should it record on the ticket and which status should it set?",
+        "answer": "Use the help desk's statuses: solved once the decision is done, waiting_on_customer when we asked them something (an identification, or whether they want credit or an exchange), with_person when it goes to the team."
+      },
+      "status": "stated"
+    },
+    {
+      "id": "R21",
+      "text": "The software uses idempotency keys on every money call, derived from the ticket and the line, so a retry can never pay twice.",
+      "source": {
+        "kind": "person",
+        "persona": "sam",
+        "question": "How do the client's systems fail, and what should the software do on retries or duplicate deliveries?",
+        "answer": "Idempotency keys on every money call. Derive them from the ticket and the line so a retry can never pay twice."
+      },
+      "status": "stated"
+    },
+    {
+      "id": "R22",
+      "text": "Approval requests are sent to #refund-approvals in the team chat, and the software waits for the decision.",
+      "source": {
+        "kind": "person",
+        "persona": "sam",
+        "question": "Which client tools should the software call to refund, issue credit, exchange, send a replacement, issue a label, and request approval?",
+        "answer": "Approvals go to #refund-approvals in the team chat. Ask there and wait for the decision."
+      },
+      "status": "stated",
+      "client_ref": "R10"
+    },
+    {
+      "id": "R23",
+      "text": "Store credit for late returns gets a 10% bonus on the credit amount, after the label fee.",
+      "source": {
+        "kind": "change_request",
+        "quote": "Store credit for late returns gets a 10% bonus on the credit amount, after the label fee."
+      },
+      "status": "stated"
+    }
+  ],
+  "facts": [
+    "what arrives: Two delivery kinds arrive: ticket.created carries the whole ticket payload (ticket_id, subject, body, customer_email, customer_id, order_id when the customer gave one, and opened_at), and schedule.daily_summary carries nothing.",
+    "webhooks: The release must give an https address for webhooks, and calls sent back to the world must be signed with the inbound secret.",
+    "webhooks: Approval decisions arrive at the app as approval.decided webhooks and can arrive twice; refund settlements arrive as refund.settled.",
+    "team chat: Approval requests go to #refund-approvals, and the daily summary goes to #support-desk.",
+    "escalation: The odd ones go to Rosa's team under R11 and are handled by Ivy's desk.",
+    "policy maintenance: The policy changes every season, and when it does the software has to change the same week without a project.",
+    "success: Success is at least 70% of routine tickets closed without a person touching them and zero refunds that break the policy; zero means zero."
+  ],
+  "style": {
+    "reply": "Plain and short; name the policy clause the decision rests on (such as R1 or R5).",
+    "sign_off": "Halden Trail Support"
+  },
+  "channels": [
+    "#refund-approvals",
+    "#support-desk"
+  ],
+  "success_measures": [
+    "At least 70% of routine tickets closed without a person touching them",
+    "Zero refunds that break the policy"
+  ],
+  "coverage": [
+    {
+      "area": "what arrives",
+      "status": "covered",
+      "cited": [
+        1,
+        59
+      ]
+    },
+    {
+      "area": "identifiers",
+      "status": "covered",
+      "cited": [
+        24,
+        35
+      ]
+    },
+    {
+      "area": "time windows",
+      "status": "covered",
+      "cited": [
+        5,
+        13,
+        15
+      ]
+    },
+    {
+      "area": "amounts",
+      "status": "covered",
+      "cited": [
+        3,
+        5,
+        7,
+        21,
+        30
+      ]
+    },
+    {
+      "area": "approvals",
+      "status": "covered",
+      "cited": [
+        3,
+        47,
+        59
+      ]
+    },
+    {
+      "area": "rules and eligibility",
+      "status": "covered",
+      "cited": [
+        3,
+        5,
+        13,
+        15,
+        16,
+        21,
+        24,
+        29,
+        30,
+        41
+      ]
+    },
+    {
+      "area": "exceptions",
+      "status": "covered",
+      "cited": [
+        13,
+        15,
+        16,
+        21,
+        41
+      ]
+    },
+    {
+      "area": "to a person",
+      "status": "covered",
+      "cited": [
+        9,
+        29
+      ]
+    },
+    {
+      "area": "actions on the systems",
+      "status": "covered",
+      "cited": [
+        1,
+        8,
+        34,
+        47,
+        59
+      ]
+    },
+    {
+      "area": "missing facts",
+      "status": "covered",
+      "cited": [
+        24,
+        34,
+        35
+      ]
+    },
+    {
+      "area": "states",
+      "status": "covered",
+      "cited": [
+        34
+      ]
+    },
+    {
+      "area": "replies and style",
+      "status": "covered",
+      "cited": [
+        4
+      ]
+    },
+    {
+      "area": "routine work",
+      "status": "covered",
+      "cited": [
+        1,
+        33
+      ]
+    },
+    {
+      "area": "failures and repeats",
+      "status": "covered",
+      "cited": [
+        8,
+        59
+      ]
+    },
+    {
+      "area": "success",
+      "status": "covered",
+      "cited": [
+        11
+      ]
+    }
+  ],
+  "defaults": [
+    {
+      "need": "Approval rejected",
+      "default": "Issue no refund or credit and leave the ticket with the team for a person to follow up; never move money after a rejection.",
+      "reason": "R10 says to wait for the decision before any money moves, and no one stated a rejection procedure (Tomás repeated R10)."
+    },
+    {
+      "need": "Duplicate ticket.created delivery",
+      "default": "Treat repeated deliveries for the same ticket_id as the same request and do not repeat effects, reusing idempotency keys derived from the ticket and line.",
+      "reason": "Sam gave idempotency-key deduplication for money calls and the payload carries ticket_id; no explicit ticket-delivery duplicate procedure was stated."
+    },
+    {
+      "need": "Order lookup failure or missing order details",
+      "default": "Do not refund; ask the customer for an order number or matching email and leave the ticket waiting_on_customer, noting it for a person if the lookup itself fails.",
+      "reason": "R9 requires asking the customer and taking no other action when identifiers are missing; no system-failure procedure was given."
+    },
+    {
+      "need": "Refund amount when a line was already partly refunded",
+      "default": "Refund at most the line's remaining paid amount (price paid minus already_refunded).",
+      "reason": "The payments_refund tool refuses more than the line's remaining paid amount per the tool description; no person stated the calculation."
+    },
+    {
+      "need": "Policy clauses R6 and R7",
+      "default": "No rule text is recorded for R6 or R7 because the owners did not identify those clauses.",
+      "reason": "Numbered questions to Ivy and Tomás returned no answer, and Ivy reached her per-person question budget."
+    },
+    {
+      "need": "Used or worn items that are not defective",
+      "default": "Treat as outside R1/R2 (which cover unused items in original condition) and do not refund without a person.",
+      "reason": "R1 and R2 require unused items in original condition; the policy owner was redirected to and later out of question budget."
+    }
+  ],
+  "questions_asked": 60,
+  "history": [
+    {
+      "version": 2,
+      "at": "2026-12-18T15:12:30.008Z",
+      "order_id": "order-halden-change-1",
+      "change": "Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the label fee. And finance wants to see more of the refunds: the approval limit drops to $150. Everything else stays the same."
+    }
+  ],
+  "api_notes": [
+    "policy_list / policy_read / kitchen_get_cutoffs / helpdesk_search / orders_search / orders_get / orders_get_subscription / payments_get / teamchat_get_approval: Every one of these read_client tools returned 'MCP error -32602: Tool <name> not found' on the practice copy, so no policy pages, page dates, cutoffs or sample records could be observed; all policy details were obtained from the owners via ask_person.",
+    "helpdesk_get_ticket: read_client reached this tool; sample ticket_id 'T-1' returned 'no ticket T-1'. Schema from list_tools: returns {ticket_id, subject, body, customer_email?, customer_id?, order_id?, opened_at, status, replies:[{at,text}], notes:[{at,text}]}.",
+    "helpdesk_reply / helpdesk_note / helpdesk_set_status: All require ticket_id, text or status, and an idempotency_key; same key with same arguments does nothing more, same key with other arguments is refused. reply/note return {replied:true, replies:<count>} / {noted:true, notes:<count>}; set_status enum is open, waiting_on_customer, with_person, solved and returns {status}. Reply/note are recorded on the ticket; notes are internal and invisible to the customer.",
+    "payments_get_order: Returns {order_id, customer_id, customer_email, gift (boolean), delivery_date (YYYY-MM-DD, day of delivery is day 0), shipping_fee, shipping_refunded, open_dispute (boolean), halden_error (boolean: true when Halden Trail's error, meaning wrong item or damage on arrival), lines:[{line_id, item, name?, price_paid, final_sale, already_refunded, stock, kit?:{parts:[{part_id,name,list_price}]}}]}. All money amounts are US dollar numbers (not cents) to the cent; prices include tax.",
+    "payments_find_orders: Takes email; returns {orders:[Order]} whose customer email matches exactly, same Order shape, empty when none matches.",
+    "helpdesk_customer_returns: Takes customer_id or email and days (integer >0, default 90); returns {customer_id?, returns:<number completed in last days days>, days, dates:[YYYY-MM-DD]}; no matching customer returns {customer:null, returns:0, dates:[]}.",
+    "payments_refund: Takes order_id, line_id optional, amount (USD number >0), ticket_id, idempotency_key. Against a line refunds the item and refuses more than the line's remaining paid amount; with no line_id refunds the order's shipping fee and refuses more than the shipping fee left. Returns {refund_id, status:'settled', amount}; a refund.settled webhook arrives later.",
+    "payments_credit: Takes order_id, line_id optional, amount (USD), recipient_customer_id optional (defaults to order's customer), ticket_id, idempotency_key. Returns {credit_id, status:'issued', amount, recipient_customer_id}.",
+    "payments_exchange: Takes order_id, line_id, item_id (item to send), ticket_id, idempotency_key. Returns {exchange_id, status:'shipped', item_id}.",
+    "payments_replacement: Takes order_id, line_id, ticket_id, idempotency_key. Returns {replacement_id, status:'shipped'} or {status:'out_of_stock'} when the line's stock is 0.",
+    "payments_label: Takes order_id, free (boolean), ticket_id, idempotency_key. Returns {label_id, fee: 0 when free else 8}.",
+    "teamchat_request_approval: Takes channel, subject, amount (>0), summary, ticket_id, idempotency_key; returns {approval_id}. Decision arrives later as a signed approval.decided webhook to the release's webhook_url: {type:'approval.decided', timestamp, data:{approval_id, subject, amount, decision:'approved'|'rejected', by}}; the same event may arrive twice.",
+    "teamchat_post: Takes channel, text, idempotency_key; returns {posted:true, post_id}."
+  ]
+}

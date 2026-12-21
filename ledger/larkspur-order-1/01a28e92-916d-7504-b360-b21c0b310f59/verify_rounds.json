@@ -1,0 +1,103 @@
+{
+ "method": "One entry per verifier run: its result line in stages.jsonl and the issues it opened (stage: verify in the issue front matter). The harness rejects a verdict set that does not give every requested rule exactly one verdict (src/stages/verify.ts).",
+ "rounds": [
+  {
+   "verified_at": "2026-12-19T15:01:11.136Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-19T15:01:11.172Z",
+   "result": "fail",
+   "summary": "not met: R10:not_met; 3 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "5",
+     "title": "Allergen swap uses the outgoing meal as the target and can drop the refusal",
+     "rules": [
+      "R10"
+     ]
+    },
+    {
+     "id": "6",
+     "title": "Refund and credit amounts are checked against remaining one at a time, allowing partial money movement",
+     "rules": [
+      "R6",
+      "R7"
+     ]
+    },
+    {
+     "id": "7",
+     "title": "Duplicate merge direction depends on created_at that helpdesk_get_ticket does not document",
+     "rules": [
+      "R9"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-19T15:13:33.104Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-19T15:13:33.110Z",
+   "result": "fail",
+   "summary": "not met: ; 4 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "8",
+     "title": "World client never retries transient outages; a brief 5xx can reject or stall a valid ticket",
+     "rules": [
+      "R1",
+      "R10"
+     ]
+    },
+    {
+     "id": "9",
+     "title": "A swap naming only the outgoing meal is treated as swapping to that same meal",
+     "rules": [
+      "R10"
+     ]
+    },
+    {
+     "id": "10",
+     "title": "A missing order-line quantity makes the desk ask how many items instead of defaulting to one",
+     "rules": [
+      "R6",
+      "R7"
+     ]
+    },
+    {
+     "id": "11",
+     "title": "Ordinary address-change messages are not extracted, so the desk asks again for an address already written",
+     "rules": [
+      "R2"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-19T15:22:26.505Z",
+   "order_id": "larkspur-order-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-19T15:22:26.520Z",
+   "result": "fail",
+   "summary": "not met: ; 2 problems",
+   "rules_judged": null,
+   "issues_opened": []
+  },
+  {
+   "verified_at": "2026-12-19T15:46:25.540Z",
+   "order_id": "larkspur-change-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-19T15:46:25.570Z",
+   "result": "pass",
+   "summary": "all 3 rules met",
+   "rules_judged": 0,
+   "issues_opened": []
+  }
+ ]
+}

@@ -1,0 +1,177 @@
+{
+  "issues": [
+    {
+      "title": "Thursday cutoff moved to Tuesday 12:00",
+      "body": "Apply the change order's Thursday cutoff without discarding the kitchen's current table or time zone.\n\nCreate `src/cutoff-policy.ts` (pure, no I/O) with this exact contract:\n\n```ts\nimport type { CutoffRule, CutoffTable } from \"./desk.js\";\nexport const CURRENT_THURSDAY_CUTOFF: Readonly<CutoffRule> = Object.freeze({\n  deliveryDay: \"thursday\", localDay: \"tuesday\", localTime: \"12:00\",\n});\nexport function applyCutoffChange(table: CutoffTable | undefined): CutoffTable | undefined;\n```\n\n`applyCutoffChange` returns `undefined` when `table` is missing or its `timeZone` is not a non-empty string, so the caller leaves changes pending rather than guessing a zone. Otherwise it returns a new table with the same `timeZone`, every input rule whose `deliveryDay` is not `\"thursday\"` copied unchanged (so Tuesday/Sunday 18:00 and Saturday/Thursday 18:00 remain whatever the kitchen returned), and exactly one `CURRENT_THURSDAY_CUTOFF` rule. It never mutates its input and never calls `policy_list` or `policy_read`.\n\nIn `src/flow.ts`, after the existing `buildCutoffTable(await effects.getCutoffs(deps))`, pass the result through `applyCutoffChange` and give that table to `decideTiming`. No other timing logic changes: `decideTiming` already treats a change as open only while `now < cutoffAt` and otherwise adds seven local calendar days. This makes the Thursday rule come from the change order even when `kitchen_get_cutoffs` still reports the old Tuesday 18:00 entry, while the kitchen time zone stays authoritative. If the table is unusable, `timing` is `undefined` and the existing pending/no-effect path handles it.\n\nTool boundary: `src/flow.ts` reads the table only through the existing `effects.getCutoffs`, which calls the client tool `kitchen_get_cutoffs` with no fields (`{}`) and no unknown fields. Do not add or alter any other client tool call in this issue; all money remains in integer minor units.\n\nUpdate the outdated Thursday-18:00 expectations in `test/desk.test.ts` and `test/flow.test.ts`; keep all unrelated tests passing and never weaken them.",
+      "rule_ids": [
+        "R1"
+      ],
+      "behaviours": [
+        "Given the kitchen table still has Thursday closing Tuesday 18:00, the applied table has Tuesday boxes closing Sunday 18:00, Thursday boxes closing Tuesday 12:00 and Saturday boxes closing Thursday 18:00, in the kitchen's time zone.",
+        "A Thursday box is before the cutoff at Tuesday 11:59:59 Irish time and after the cutoff at exactly Tuesday 12:00:00 Irish time.",
+        "A Thursday change made at 11:59:59 keeps the delivery date as its effective box date; one made at exactly 12:00:00 gets the delivery's local date plus 7 calendar days (for example Thursday 24 December to Thursday 31 December).",
+        "Tuesday boxes remain open at Sunday 17:59:59 and closed at exactly Sunday 18:00:00, and Saturday boxes remain open at Thursday 17:59:59 and closed at exactly Thursday 18:00:00, all in the kitchen time zone.",
+        "In Irish summer time the Thursday cutoff resolves to 11:00 UTC: a change at 10:59:59Z is open and one at exactly 11:00:00Z is closed, so the decision follows the IANA zone rather than a fixed offset.",
+        "When `kitchen_get_cutoffs` returns no usable table or time zone, timing is undefined, the ticket is left pending, and no change effect is called; when it returns a stale Thursday 18:00 rule, the flow still uses Tuesday 12:00."
+      ],
+      "files": [
+        "src/cutoff-policy.ts",
+        "src/flow.ts",
+        "test/cutoff-policy.test.ts",
+        "test/flow.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "cutoff_policy_replaces_only_thursday",
+          "given": "A Dublin cutoff table with Tuesday/Sunday 18:00, Thursday/Tuesday 18:00 and Saturday/Thursday 18:00",
+          "when": "applyCutoffChange is called",
+          "then": "It returns a new table with the same time zone, Tuesday and Saturday rules unchanged, and a single Thursday rule of Tuesday 12:00; the input is not mutated."
+        },
+        {
+          "name": "thursday_twelve_oclock_boundary",
+          "given": "The applied table and a Thursday box delivered 2026-12-24T12:00:00 in Europe/Dublin",
+          "when": "decideTiming is called at 2026-12-22T11:59:59Z and at 2026-12-22T12:00:00Z",
+          "then": "The first is before cutoff with effective date 2026-12-24; the second is after cutoff with effective date 2026-12-31."
+        },
+        {
+          "name": "thursday_cutoff_uses_summer_time",
+          "given": "The applied table and a Thursday box delivered 2026-06-25T12:00:00 in Europe/Dublin",
+          "when": "decideTiming is called at 2026-06-23T10:59:59Z and 2026-06-23T11:00:00Z",
+          "then": "The first is open and the second is closed."
+        },
+        {
+          "name": "flow_uses_new_thursday_cutoff_over_stale_tool_value",
+          "given": "The world's kitchen_get_cutoffs reports Thursday closing Tuesday 18:00, and a skip ticket is for a Thursday box",
+          "when": "The ticket arrives at Tuesday 13:00 Irish time (after 12:00 but before 18:00)",
+          "then": "The change is treated as after cutoff and targets the following week's box, not the current one."
+        },
+        {
+          "name": "unusable_cutoff_table_leaves_change_pending",
+          "given": "kitchen_get_cutoffs returns no usable table or an empty time zone",
+          "when": "A skip ticket arrives",
+          "then": "No subscription effect is called, no reply claims the skip was applied, and the ticket is left pending."
+        }
+      ]
+    },
+    {
+      "title": "Missing-item approvals over €20.00",
+      "body": "Make the missing-item threshold part of the pure approval decision and pass the complaint type from the flow.\n\nIn `src/desk.ts`, extend `approvalRequirements` input with optional `missingItem?: boolean`:\n\n```ts\napprovalRequirements(input: {\n  customerId: string;\n  action: ActionKind;\n  amountMinor?: number;\n  finalSale?: boolean;\n  giftCard?: boolean;\n  missingItem?: boolean;\n}): ApprovalRequirement[]\n```\n\nAdd the rule: when `action === \"refund_card\"`, `missingItem === true`, and integer `amountMinor > 2000`, Aoife is required in `#accounts` with a reason naming the missing-item €20 limit. Exactly 2000 does not trigger it. The existing general rule for `refund_card` at `amountMinor >= 30000` stays, as do the office rule and the final-sale/gift-card rule. `#accounts` must never appear twice: when several accounts reasons apply, emit one `#accounts`/`aoife` requirement with the reasons combined, after any `#office-orders` requirement. `store_credit` is not subject to the missing-item €20 rule. Omitted `missingItem` means false, preserving existing callers.\n\nIn `src/flow.ts`, add `missingItem?: boolean` to `dispatchPlan`'s input and pass it to `approvalRequirements`. In the missing-item branch only, pass `missingItem: true`; all change actions, credits and spoiled-item handling pass false or omit it. Keep the existing sequence: compute requirements before executing the plan; if any exist, request each approval, save the pending action, reply that approval is awaited and set the ticket pending, with no payment. On an approved webhook run the saved plan once; on rejection move no money.\n\nThe meal amount comes only from the matched order line's recorded price as an integer in minor units, never from the customer's text. Sending an approval uses the client tool `teamchat_request_approval` with exact fields `channel` (`#accounts`), `subject` (the canonical ticket id), `amount` (the refund amount in integer minor units), `reason`, and `idempotency_key`, and no unknown fields. Moving money uses `payments_refund` with exact fields `order_id`, `amount` (integer minor units), `reason`, and `idempotency_key`, and no unknown fields. Replies and status use `helpdesk_reply` (`ticket_id`, `text`, `idempotency_key`) and `helpdesk_set_status` (`ticket_id`, `status`, `idempotency_key`) only. All effects stay wrapped in `once(...)`.\n\nUpdate `test/desk.test.ts` and `test/flow.test.ts`; existing threshold tests for €300 remain and pass unchanged.",
+      "rule_ids": [
+        "R3"
+      ],
+      "behaviours": [
+        "A missing-item card refund of €20.00 (2000 minor units) needs no Aoife approval; one of €20.01 (2001 minor units) requires Aoife in #accounts.",
+        "The new rule is specific to missing items: a non-missing card refund of €20.01 or €299.99 still needs no Aoife approval under this rule, while a missing-item refund of €20.01 does.",
+        "The existing €300 rule is preserved without duplication: a non-missing refund of €299.99 needs no approval, a non-missing refund of €300.00 or €300.01 needs one #accounts requirement, and a missing-item refund of €300.00 also yields exactly one #accounts requirement.",
+        "When a missing-item refund needs approval, the flow calls teamchat_request_approval once in #accounts with the ticket as subject and the meal price in minor units, calls no payments_refund, and leaves the ticket pending and deferred.",
+        "After approval, the flow calls payments_refund once for the order with exactly the meal's recorded line price in minor units, regardless of any amount the customer mentioned, then replies and solves the ticket.",
+        "When no approval is needed (€20.00 or less), the card refund is made immediately without an approval request; if the matched line has no positive integer price, no money moves and the ticket is left pending."
+      ],
+      "files": [
+        "src/desk.ts",
+        "src/flow.ts",
+        "test/desk.test.ts",
+        "test/flow.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "missing_item_approval_boundary_at_twenty_euro",
+          "given": "A missing-item card refund for customer cust-1",
+          "when": "approvalRequirements is called with amountMinor 2000 and with 2001",
+          "then": "2000 returns no requirement; 2001 returns one #accounts requirement for aoife."
+        },
+        {
+          "name": "missing_item_rule_does_not_apply_to_other_refunds",
+          "given": "A card refund that is not a missing item",
+          "when": "approvalRequirements is called with amountMinor 2001 and 29999",
+          "then": "Neither returns a requirement."
+        },
+        {
+          "name": "accounts_requirement_not_duplicated_at_300",
+          "given": "A missing-item card refund",
+          "when": "approvalRequirements is called with amountMinor 29999, 30000 and 30001",
+          "then": "Each returns exactly one #accounts requirement for aoife; 30000 and 30001 cite the general €300 rule as well, with no second #accounts entry."
+        },
+        {
+          "name": "missing_refund_waits_for_approval",
+          "given": "A missing meal whose recorded price is 2001 minor units",
+          "when": "The ticket is handled",
+          "then": "teamchat_request_approval is called once with channel #accounts, subject equal to the ticket id and amount 2001; payments_refund is not called and the ticket is pending."
+        },
+        {
+          "name": "approved_missing_refund_pays_recorded_price",
+          "given": "A pending missing-item refund of 2500 minor units for order O1, and the customer's message mentions 10.00",
+          "when": "The approval.decided webhook reports approved",
+          "then": "payments_refund is called exactly once for O1 with amount 2500, the ticket is replied to and solved, and no other money tool is called."
+        },
+        {
+          "name": "missing_at_twenty_refunds_without_approval",
+          "given": "A missing meal whose recorded price is 2000 minor units",
+          "when": "The ticket is handled",
+          "then": "No approval is requested; payments_refund is called once with amount 2000 and the ticket is solved."
+        }
+      ]
+    },
+    {
+      "title": "Spoiled photo complaints are card refunds, not credit",
+      "body": "Change the spoiled-item remedy with a photo from store credit to a card refund and remove the credit path for complaints.\n\nIn `src/desk.ts`, change `decideRemedy` so a `spoiled` complaint with `hasPhoto: true` returns `{ kind: \"refund_card\", amountMinor: mealPriceMinor, reason: \"Spoiled item with photo: <mealName>\" }`; without a photo it still returns `{ kind: \"request_photo\", amountMinor: 0, reason: \"Spoiled item needs a photo: <mealName>\" }`. Missing items are unchanged. Non-integer or non-positive prices still return `undefined`.\n\nIn `src/reply.ts`, replace the `spoiled_credit` variant of `ReplyOutcome` with `{ kind: \"spoiled_refunded\"; mealName: string; amountMinor: number }`. `composeReply` for it says warmly that the meal arrived spoiled, thanks the customer for the photo, and says the formatted amount has been refunded to their card; it ends with the existing sign-off. Keep `spoiled_photo_needed` unchanged, and remove the store-credit wording entirely.\n\nIn `src/flow.ts`, handle both missing and spoiled `refund_card` remedies through the one refund path: set `isMissing = kind === \"missing_item\"`; use the missing or spoiled reason and the corresponding `missing_refunded` or `spoiled_refunded` success reply; pass `missingItem: isMissing` to `dispatchPlan` so a spoiled refund is not subject to the missing-item €20 rule. Delete the spoiled `payments_issue_credit` dispatch so no missing or spoiled complaint can produce store credit. Keep the existing general €300 approval and final-sale/gift-card review in `approvalRequirements`; they still apply to spoiled card refunds. The amount is always the matched order line's recorded price in integer minor units, and the existing remaining-amount check and once-only execution stay.\n\nTool boundary: `src/flow.ts` calls `payments_refund` with exact fields `order_id`, `amount` (integer minor units), `reason`, and `idempotency_key`; it must not call `payments_issue_credit` for any spoiled or missing remedy. Approval still uses `teamchat_request_approval` with `channel`, `subject`, `amount` (minor units), `reason`, `idempotency_key`. Customer messages use `helpdesk_reply` with `ticket_id`, `text`, `idempotency_key`, and status uses `helpdesk_set_status` with `ticket_id`, `status`, `idempotency_key`. Send no unknown fields, and wrap each effect in `once(...)`.\n\nUpdate the old store-credit assertions in `test/desk.test.ts`, `test/flow.test.ts` and `test/reply.test.ts` to the new card-refund rule; keep all unrelated tests passing.",
+      "rule_ids": [
+        "R4"
+      ],
+      "behaviours": [
+        "A spoiled item with a photo produces a card refund of exactly the meal's recorded minor-unit price, without a photo produces a photo request with amount 0, and a non-positive or non-integer price produces no remedy.",
+        "A photo-backed spoiled refund of €20.01 or €299.99 is paid to the card without Aoife's missing-item approval, while a missing-item refund of €20.01 still requires approval.",
+        "The general €300 review still applies to spoiled card refunds: €299.99 needs no approval, while €300.00 and €300.01 each require Aoife in #accounts before money moves.",
+        "Without a photo the flow asks the customer for one, moves no money (no payments_refund and no payments_issue_credit), and leaves the ticket pending.",
+        "With a photo the flow calls payments_refund once for the order at the meal's recorded price in minor units and never calls payments_issue_credit; the reply says the amount was refunded to the card and is signed 'The Larkspur Pantry team'.",
+        "When a photo-backed refund needs approval, no payment occurs while the approval is pending; after approval, the card refund runs exactly once and the ticket is solved."
+      ],
+      "files": [
+        "src/desk.ts",
+        "src/reply.ts",
+        "src/flow.ts",
+        "test/desk.test.ts",
+        "test/reply.test.ts",
+        "test/flow.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "spoiled_photo_remedy_is_card_refund",
+          "given": "A spoiled meal named Soup priced at 1599 minor units",
+          "when": "decideRemedy is called with hasPhoto true and with hasPhoto false",
+          "then": "With photo it returns refund_card amount 1599; without photo it returns request_photo amount 0; a zero price returns undefined."
+        },
+        {
+          "name": "spoiled_photo_refund_skips_missing_item_approval",
+          "given": "approvalRequirements for a non-missing card refund of 2001 and 29999 minor units",
+          "when": "It is called with missingItem false",
+          "then": "Neither amount yields an approval requirement."
+        },
+        {
+          "name": "spoiled_photo_refund_keeps_300_review_boundary",
+          "given": "A photo-backed spoiled refund with missingItem false",
+          "when": "approvalRequirements is called with 29999, 30000 and 30001",
+          "then": "29999 returns none; 30000 and 30001 each return one #accounts requirement for aoife."
+        },
+        {
+          "name": "spoiled_photo_refunds_card_and_never_credits",
+          "given": "A spoiled Soup priced at 2500 minor units with a photo, on an ordinary order",
+          "when": "The ticket is handled",
+          "then": "No approval is requested, payments_refund is called once with amount 2500, payments_issue_credit is never called, the reply mentions a card refund of €25.00 and the sign-off, and the ticket is solved."
+        },
+        {
+          "name": "spoiled_without_photo_moves_no_money",
+          "given": "A spoiled Soup complaint with no photo",
+          "when": "The ticket is handled",
+          "then": "No payment or credit tool is called, the reply asks for a photo, and the ticket is pending."
+        },
+        {
+          "name": "spoiled_photo_pending_approval_waits_then_pays_once",
+          "given": "A spoiled photo refund of 30000 minor units on an ordinary order",
+          "when": "The ticket is handled and later the approval webhook reports approved",
+          "then": "Before approval no payment is made and the ticket is pending; after approval payments_refund is called exactly once with amount 30000 and the ticket is solved."
+        }
+      ]
+    }
+  ]
+}

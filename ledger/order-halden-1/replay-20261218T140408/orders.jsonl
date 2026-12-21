@@ -1,0 +1,2 @@
+{"at": "2026-12-18T15:11:16.737Z", "event": "live", "order_id": "order-halden-1", "order_kind": "new_product", "product_id": "order-halden-1", "release": "1.0.0"}
+{"at": "2026-12-18T15:33:45.072Z", "event": "live", "order_id": "order-halden-change-1", "order_kind": "change", "product_id": "order-halden-1", "release": "1.1.0"}

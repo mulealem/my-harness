@@ -1,0 +1,2 @@
+{"at": "2026-12-18T19:26:54.524Z", "event": "built", "product_id": "larkspur-order-1", "version": "1.0.0", "commit": "274948b098dadcfb8e936c88643df70a3d64b565", "run_id": "01a28a79-4951-7416-8a6a-b162b4288cb5", "order_id": "larkspur-order-1"}
+{"at": "2026-12-18T19:26:57.652Z", "event": "build_complete", "product_id": "larkspur-order-1", "version": "1.0.0", "commit": "274948b098dadcfb8e936c88643df70a3d64b565", "run_id": "01a28a79-4951-7416-8a6a-b162b4288cb5", "order_id": "larkspur-order-1", "seq": 139}

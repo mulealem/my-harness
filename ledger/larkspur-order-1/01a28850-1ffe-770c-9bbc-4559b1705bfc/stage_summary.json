@@ -1,0 +1,278 @@
+{
+ "method": "Time is cut at every point where a stage ended (stages.jsonl, releases.jsonl, and the change order's arrival). Model calls and costs are the llm_calls.jsonl rows inside each interval. The intervals are consecutive, so their sums equal the run totals in run.json.",
+ "segments": [
+  {
+   "from": "2026-12-18T08:41:23.365Z",
+   "to": "2026-12-18T08:43:56.122Z",
+   "ends_at": "discovery",
+   "seconds": 153,
+   "model_calls": 13,
+   "cost_usd": 0.0137,
+   "prompt_tokens": 342658,
+   "output_tokens": 13973,
+   "world_calls": 62,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T08:43:56.122Z",
+   "to": "2026-12-18T08:46:28.061Z",
+   "ends_at": "plan",
+   "seconds": 152,
+   "model_calls": 5,
+   "cost_usd": 0.0326,
+   "prompt_tokens": 153443,
+   "output_tokens": 48705,
+   "world_calls": 0,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T08:46:28.061Z",
+   "to": "2026-12-18T08:47:52.079Z",
+   "ends_at": "build: issue #1 committed",
+   "seconds": 84,
+   "model_calls": 8,
+   "cost_usd": 0.015,
+   "prompt_tokens": 188298,
+   "output_tokens": 18773,
+   "world_calls": 0,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T08:47:52.079Z",
+   "to": "2026-12-18T08:49:29.043Z",
+   "ends_at": "build: issue #2 committed",
+   "seconds": 97,
+   "model_calls": 7,
+   "cost_usd": 0.0165,
+   "prompt_tokens": 385574,
+   "output_tokens": 23881,
+   "world_calls": 0,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T08:49:29.043Z",
+   "to": "2026-12-18T08:58:15.076Z",
+   "ends_at": "build: issue #3 committed",
+   "seconds": 526,
+   "model_calls": 21,
+   "cost_usd": 0.0918,
+   "prompt_tokens": 3057652,
+   "output_tokens": 131777,
+   "world_calls": 0,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T08:58:15.076Z",
+   "to": "2026-12-18T09:00:30.953Z",
+   "ends_at": "verification (pass): all 9 rules met",
+   "seconds": 136,
+   "model_calls": 16,
+   "cost_usd": 0.037,
+   "prompt_tokens": 1199828,
+   "output_tokens": 29215,
+   "world_calls": 0,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T09:00:30.953Z",
+   "to": "2026-12-18T09:00:46.779Z",
+   "ends_at": "release 1.0.0 announced live",
+   "seconds": 16,
+   "model_calls": 0,
+   "cost_usd": 0,
+   "prompt_tokens": 0,
+   "output_tokens": 0,
+   "world_calls": 1,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T09:00:46.779Z",
+   "to": "2026-12-18T09:17:33.544Z",
+   "ends_at": "change order received",
+   "seconds": 1007,
+   "model_calls": 24,
+   "cost_usd": 0.0031,
+   "prompt_tokens": 8930,
+   "output_tokens": 2892,
+   "world_calls": 846,
+   "world_call_errors": 0,
+   "deliveries_answered": 141,
+   "deliveries_by_status": {
+    "handled": 141
+   },
+   "deliveries_by_version": {
+    "1.0.0": 141
+   }
+  },
+  {
+   "from": "2026-12-18T09:17:33.544Z",
+   "to": "2026-12-18T09:17:45.828Z",
+   "ends_at": "change discovery (reads the order)",
+   "seconds": 12,
+   "model_calls": 1,
+   "cost_usd": 0.0036,
+   "prompt_tokens": 13013,
+   "output_tokens": 2674,
+   "world_calls": 4,
+   "world_call_errors": 0,
+   "deliveries_answered": 0,
+   "deliveries_by_status": {},
+   "deliveries_by_version": {}
+  },
+  {
+   "from": "2026-12-18T09:17:45.828Z",
+   "to": "2026-12-18T09:20:15.783Z",
+   "ends_at": "change plan (architect)",
+   "seconds": 150,
+   "model_calls": 18,
+   "cost_usd": 0.0446,
+   "prompt_tokens": 619507,
+   "output_tokens": 38948,
+   "world_calls": 108,
+   "world_call_errors": 0,
+   "deliveries_answered": 17,
+   "deliveries_by_status": {
+    "handled": 17
+   },
+   "deliveries_by_version": {
+    "1.0.0": 17
+   }
+  },
+  {
+   "from": "2026-12-18T09:20:15.783Z",
+   "to": "2026-12-18T09:22:40.537Z",
+   "ends_at": "build: issue #4 committed",
+   "seconds": 145,
+   "model_calls": 18,
+   "cost_usd": 0.0255,
+   "prompt_tokens": 1165014,
+   "output_tokens": 16978,
+   "world_calls": 79,
+   "world_call_errors": 0,
+   "deliveries_answered": 14,
+   "deliveries_by_status": {
+    "handled": 14
+   },
+   "deliveries_by_version": {
+    "1.0.0": 14
+   }
+  },
+  {
+   "from": "2026-12-18T09:22:40.537Z",
+   "to": "2026-12-18T09:24:38.738Z",
+   "ends_at": "build: issue #5 committed",
+   "seconds": 118,
+   "model_calls": 9,
+   "cost_usd": 0.0105,
+   "prompt_tokens": 869382,
+   "output_tokens": 10206,
+   "world_calls": 61,
+   "world_call_errors": 0,
+   "deliveries_answered": 10,
+   "deliveries_by_status": {
+    "handled": 10
+   },
+   "deliveries_by_version": {
+    "1.0.0": 10
+   }
+  },
+  {
+   "from": "2026-12-18T09:24:38.738Z",
+   "to": "2026-12-18T09:26:38.207Z",
+   "ends_at": "build: issue #6 committed",
+   "seconds": 119,
+   "model_calls": 9,
+   "cost_usd": 0.0103,
+   "prompt_tokens": 1149389,
+   "output_tokens": 8842,
+   "world_calls": 24,
+   "world_call_errors": 0,
+   "deliveries_answered": 4,
+   "deliveries_by_status": {
+    "handled": 4
+   },
+   "deliveries_by_version": {
+    "1.0.0": 4
+   }
+  },
+  {
+   "from": "2026-12-18T09:26:38.207Z",
+   "to": "2026-12-18T09:28:59.876Z",
+   "ends_at": "verification (pass): all 9 rules met",
+   "seconds": 142,
+   "model_calls": 18,
+   "cost_usd": 0.042,
+   "prompt_tokens": 1414510,
+   "output_tokens": 28098,
+   "world_calls": 75,
+   "world_call_errors": 1,
+   "deliveries_answered": 12,
+   "deliveries_by_status": {
+    "rejected": 1,
+    "handled": 11
+   },
+   "deliveries_by_version": {
+    "1.0.0": 12
+   }
+  },
+  {
+   "from": "2026-12-18T09:28:59.876Z",
+   "to": "2026-12-18T09:29:08.220Z",
+   "ends_at": "release 1.1.0 switched live",
+   "seconds": 8,
+   "model_calls": 0,
+   "cost_usd": 0,
+   "prompt_tokens": 0,
+   "output_tokens": 0,
+   "world_calls": 7,
+   "world_call_errors": 0,
+   "deliveries_answered": 1,
+   "deliveries_by_status": {
+    "handled": 1
+   },
+   "deliveries_by_version": {
+    "1.0.0": 1
+   }
+  },
+  {
+   "from": "2026-12-18T09:29:08.220Z",
+   "to": "2026-12-18T09:43:19.734Z",
+   "ends_at": "last delivery of the acceptance shift",
+   "seconds": 852,
+   "model_calls": 7,
+   "cost_usd": 0.0008,
+   "prompt_tokens": 2596,
+   "output_tokens": 740,
+   "world_calls": 612,
+   "world_call_errors": 0,
+   "deliveries_answered": 112,
+   "deliveries_by_status": {
+    "handled": 112
+   },
+   "deliveries_by_version": {
+    "1.1.0": 112
+   }
+  }
+ ]
+}

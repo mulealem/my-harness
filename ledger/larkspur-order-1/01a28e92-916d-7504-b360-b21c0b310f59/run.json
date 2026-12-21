@@ -1,0 +1,61 @@
+{
+ "sim_hours_run_id": "01a28e92-916d-7504-b360-b21c0b310f59",
+ "scenario": "larkspur-pantry",
+ "product_id": "larkspur-order-1",
+ "record_home": "run/relay-test-20261219T134826",
+ "sim_hours_composite_score": 64,
+ "score_source": "Sim Hours assignment page (graded run list)",
+ "order_received_at": "2026-12-19T13:51:42.545Z",
+ "token_expires_at": "2026-12-19T15:51:39+00:00",
+ "window_utc": [
+  "2026-12-19T13:49:00",
+  "2026-12-19T15:58:00"
+ ],
+ "harness": "claude-agent-sdk",
+ "model": "deepseek-flash",
+ "records": {
+  "stages": 41,
+  "releases": 4,
+  "orders": 7,
+  "llm_calls": 241,
+  "world_calls": 1023,
+  "tool_calls": 206,
+  "deliveries": 300
+ },
+ "sim_hours_contract_check_items_in_window": 4,
+ "llm_calls": {
+  "count": 241,
+  "cost_usd": 0.5602,
+  "prompt_tokens": 29426409,
+  "output_tokens": 586651
+ },
+ "segments_model_calls": 241,
+ "segments_cost_usd": 0.5601,
+ "deliveries": {
+  "count": 300,
+  "by_status": {
+   "handled": 268,
+   "deferred": 32
+  },
+  "by_version": {
+   "1.0.0": 173,
+   "1.1.0": 127
+  }
+ },
+ "world_calls": {
+  "count": 1023,
+  "errors": 147,
+  "error_codes": {
+   "ERR_INVALID_URL": 1,
+   "world_unavailable": 144,
+   "channel_unknown": 2
+  }
+ },
+ "issues": 12,
+ "issues_closed": 12,
+ "product_commits": 31,
+ "product_commit_identities": [
+  "TRP Harness <harness@trp-sdk.invalid>"
+ ],
+ "note": "Files with the harness's own names are row-filtered copies of the run's ledger. run.json, orders_received.jsonl, stage_summary.json and verify_rounds.json are derived here. llm_messages.jsonl (raw prompts) is not copied."
+}

@@ -1,0 +1,170 @@
+{
+ "method": "One entry per verifier run: its result line in stages.jsonl and the issues it opened (stage: verify in the issue front matter). The harness rejects a verdict set that does not give every requested rule exactly one verdict (src/stages/verify.ts).",
+ "rounds": [
+  {
+   "verified_at": "2026-12-18T14:39:42.537Z",
+   "order_id": "order-halden-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-18T14:39:42.544Z",
+   "result": "fail",
+   "summary": "not met: R13:not_met; 7 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "9",
+     "title": "Approval threshold is compared against the pre-label-fee gross amount instead of the refund/credit actually moved (R13 boundary wrong)",
+     "rules": [
+      "R13"
+     ]
+    },
+    {
+     "id": "10",
+     "title": "Single-line orders are refunded even when the customer did not request a return or report an item problem",
+     "rules": [
+      "R1"
+     ]
+    },
+    {
+     "id": "11",
+     "title": "Halden-error exchanges in the late window are charged the $8 label fee and get no shipping refund; late credit reply misstates the fee",
+     "rules": [
+      "R3",
+      "R8"
+     ]
+    },
+    {
+     "id": "12",
+     "title": "payments_replacement out_of_stock response is ignored and missing stock skips replacement",
+     "rules": [
+      "R6"
+     ]
+    },
+    {
+     "id": "13",
+     "title": "Extra hand-off gates: out-of-warranty defects and mixed multi-line outcomes are handed to a person citing R11",
+     "rules": [
+      "R5",
+      "R15",
+      "R18"
+     ]
+    },
+    {
+     "id": "14",
+     "title": "Customer-returns lookup failure is silently treated as zero returns",
+     "rules": [
+      "R15",
+      "R16"
+     ]
+    },
+    {
+     "id": "15",
+     "title": "Order lookup failure asks the customer without noting it for a person",
+     "rules": [
+      "R12"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-18T14:58:44.498Z",
+   "order_id": "order-halden-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-18T14:58:44.500Z",
+   "result": "fail",
+   "summary": "not met: R3:not_met, R6:not_met, R13:not_met, R14:not_met, R20:not_met, R22:not_met; 4 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "16",
+     "title": "Day 31–60 late-return line is dropped in mixed multi-line tickets",
+     "rules": [
+      "R3",
+      "R20"
+     ]
+    },
+    {
+     "id": "17",
+     "title": "Out-of-stock replacement fallback refunds lines whose replacements already shipped",
+     "rules": [
+      "R6"
+     ]
+    },
+    {
+     "id": "18",
+     "title": "Out-of-stock fallback above $250 skips approval and can move money first",
+     "rules": [
+      "R6",
+      "R13",
+      "R14",
+      "R22"
+     ]
+    },
+    {
+     "id": "19",
+     "title": "Approved webhook ignores out-of-stock replacement results",
+     "rules": [
+      "R6"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-18T15:11:08.567Z",
+   "order_id": "order-halden-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-18T15:11:08.575Z",
+   "result": "fail",
+   "summary": "not met: R11:not_met, R13:not_met, R14:not_met; 2 problems",
+   "rules_judged": null,
+   "issues_opened": []
+  },
+  {
+   "verified_at": "2026-12-18T15:22:54.298Z",
+   "order_id": "order-halden-change-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-18T15:22:54.307Z",
+   "result": "fail",
+   "summary": "not met: R13:not_met, R23:not_met; 3 problems",
+   "rules_judged": null,
+   "issues_opened": [
+    {
+     "id": "21",
+     "title": "Approval limit is split across mixed refund + out-of-stock replacement fallback",
+     "rules": [
+      "R13"
+     ]
+    },
+    {
+     "id": "22",
+     "title": "Late-return exchange continuation skips approval for a shipping refund above $150",
+     "rules": [
+      "R13"
+     ]
+    },
+    {
+     "id": "23",
+     "title": "Follow-up message during pending late-credit approval bypasses the stored offer and drops the 10% bonus",
+     "rules": [
+      "R13",
+      "R23"
+     ]
+    }
+   ]
+  },
+  {
+   "verified_at": "2026-12-18T15:33:36.001Z",
+   "order_id": "order-halden-change-1",
+   "attempt": 1,
+   "outcome": "pass",
+   "result_at": "2026-12-18T15:33:36.006Z",
+   "result": "pass",
+   "summary": "all 4 rules met",
+   "rules_judged": 0,
+   "issues_opened": []
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+{"at": "2026-12-18T09:00:46.821Z", "event": "live", "order_id": "larkspur-order-1", "order_kind": "new_product", "product_id": "larkspur-order-1", "release": "1.0.0"}
+{"at": "2026-12-18T09:29:08.227Z", "event": "live", "order_id": "larkspur-change-1", "order_kind": "change", "product_id": "larkspur-order-1", "release": "1.1.0"}

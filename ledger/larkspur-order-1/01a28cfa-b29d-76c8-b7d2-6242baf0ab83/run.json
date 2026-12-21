@@ -1,0 +1,8 @@
+{
+ "sim_hours_run_id": "01a28cfa-b29d-76c8-b7d2-6242baf0ab83",
+ "product_id": "larkspur-order-1",
+ "sim_hours_composite_score": 0,
+ "releases": [],
+ "deliveries_served": 0,
+ "note": "The order was accepted at 06:26:22 UTC; the relay worker was replaced 32 s later, so no stage ran. The relay item is the only record."
+}

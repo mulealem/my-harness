@@ -1,0 +1,4 @@
+{"at": "2026-12-18T15:11:15.830Z", "event": "built", "product_id": "order-halden-1", "version": "1.0.0", "commit": "ab20ca0994d74c2b1a3370ed55a8cd461faf65cc", "run_id": "rehearsal-fcf75e80", "order_id": "order-halden-1"}
+{"at": "2026-12-18T15:11:16.730Z", "event": "build_complete", "product_id": "order-halden-1", "version": "1.0.0", "commit": "ab20ca0994d74c2b1a3370ed55a8cd461faf65cc", "run_id": "rehearsal-fcf75e80", "order_id": "order-halden-1", "seq": 1}
+{"at": "2026-12-18T15:33:44.048Z", "event": "built", "product_id": "order-halden-1", "version": "1.1.0", "commit": "f3c65d3880b66d049393343170f52c44e28e4414", "run_id": "rehearsal-fcf75e80", "order_id": "order-halden-change-1"}
+{"at": "2026-12-18T15:33:45.059Z", "event": "change_live", "product_id": "order-halden-1", "version": "1.1.0", "previous": "1.0.0", "commit": "f3c65d3880b66d049393343170f52c44e28e4414", "run_id": "rehearsal-fcf75e80", "order_id": "order-halden-change-1", "switch_ms": 75, "seq": 1}

@@ -1,0 +1,8 @@
+{
+ "sim_hours_run_id": "01a28cff-605b-721d-bef6-31ae5a8d57fb",
+ "product_id": "larkspur-order-1",
+ "sim_hours_composite_score": null,
+ "releases": [],
+ "deliveries_served": 0,
+ "note": "The order failed in discovery on a world request timeout; automatic retries were added later (commit c5f88ef)."
+}

@@ -1,0 +1,523 @@
+{
+  "issues": [
+    {
+      "title": "Domain types, world-record parsing, integer-cent money and date rules",
+      "body": "Create `src/domain.ts` as pure code with no I/O. Export `Minor = number` (integer US cents), `TargetRef {lineId; partId?}`, `TicketRecord`, `OrderRecord`, `OrderLine`, `KitPart`, and the shared `PlannedMovement`, `TicketPlan`, `PendingOffer` and `PendingApproval` shapes used later. `toMinor(value)` must call `moneyToMinor(value, 'major')` because the world's `price_paid`, `shipping_fee`, `list_price`, `amount` and approval amounts are US-dollar major numbers to the cent (also accept numeric strings); `toMajor(minor)` returns a dollar number rounded to cents (1667 -> 16.67). Prices are tax-inclusive (R2): never add or remove tax. `parseTicket(raw)` and `parseOrder(raw)` use `unwrapRecord` and the tolerant readers, accept flat or nested records and common aliases, default optional booleans to false and missing lists to [], and leave required facts (`deliveryDate`, line `pricePaid`, `shippingFee`, `lines`) undefined rather than throwing so the flow can hand off. Date helpers use UTC calendar dates from `YYYY-MM-DD` delivery dates and `virtual_now`: `daysSinceDelivery(delivery, at)` counts the delivery date as day 0; `withinReturnWindow(delivery, at, lastDay)` is inclusive 0..lastDay; `withinDefectWarranty(delivery, at)` is true through the first calendar anniversary of delivery inclusive (Feb 29 maps to Feb 28 in a non-leap year) and false the next day. Export the constants `RETURN_WINDOW_DAYS=30`, `LATE_LAST_DAY=60`, `RETURNS_WINDOW_DAYS=90`, `MAX_RETURNS=3`, `LABEL_FEE_MINOR=800`, `APPROVAL_THRESHOLD_MINOR=25000`. Keep `PlannedMovement`/`TicketPlan`/pending shapes generic: a plan carries `ticketId`, `orderId`, ordered movements (`refund`, `shipping_refund`, `credit`, `exchange`, `replacement`, `label`), `replyText`, `successStatus`, `approvalAmountMinor` and the idempotency keys to reuse.",
+      "rule_ids": [
+        "R1",
+        "R2",
+        "R5"
+      ],
+      "behaviours": [
+        "Flat and nested world records normalize through `unwrapRecord`; optional flags default false and missing optional fields never throw, while missing required facts remain undefined for handoff.",
+        "All money is stored as integer cents using `moneyToMinor(value, 'major')`: 59.99 -> 5999, '12.50' -> 1250, 250 -> 25000; `toMajor(1667)` is 16.67, and tax-inclusive prices are never grossed up or down.",
+        "`daysSinceDelivery` uses UTC dates with the delivery date as day 0: delivery 2025-01-01 gives Jan 1=0, Jan 31=30, Feb 1=31, Mar 2=60 and Mar 3=61.",
+        "`withinReturnWindow(delivery, at, lastDay)` is true at day 0 and at exactly `lastDay` and false one day later: with 30, day 30 is true and day 31 false; with 60, day 60 is true and day 61 false.",
+        "Defect warranty is inclusive through the first calendar anniversary and false the next day, including the Feb 29 -> Feb 28 case."
+      ],
+      "files": [
+        "src/domain.ts",
+        "test/domain.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "flat_and_nested_records_normalize_tolerantly",
+          "given": "A flat order and a wrapped {order:{...}} with aliases and absent optional flags",
+          "when": "parseTicket/parseOrder run",
+          "then": "ids, lines, kit parts and money normalize from either shape, absent booleans default false, and no optional field throws"
+        },
+        {
+          "name": "usd_major_money_becomes_integer_cents_without_tax",
+          "given": "Values 59.99, '12.50', 250 and minor 1667",
+          "when": "toMinor and toMajor run",
+          "then": "they become 5999, 1250 and 25000, round-trip to 59.99/12.50/250.00, and no tax is added or removed"
+        },
+        {
+          "name": "delivery_day_zero_and_window_edges",
+          "given": "Delivery 2025-01-01 and checks on Jan 1, Jan 31, Feb 1, Mar 2 and Mar 3",
+          "when": "daysSinceDelivery and withinReturnWindow run",
+          "then": "the day numbers are 0, 30, 31, 60 and 61; day 30 is inside the 30-day window and day 31 outside; day 60 is inside the 60-day window and day 61 outside"
+        },
+        {
+          "name": "defect_warranty_anniversary_and_leap_day",
+          "given": "Delivery 2025-03-10 and delivery 2024-02-29",
+          "when": "withinDefectWarranty runs on the anniversary and the following day",
+          "then": "2026-03-10 is covered and 2026-03-11 is not; 2025-02-28 is covered for the leap-day delivery and 2025-03-01 is not"
+        },
+        {
+          "name": "missing_required_facts_are_undefined_not_thrown",
+          "given": "An order missing delivery_date and a line missing price_paid",
+          "when": "parseOrder runs",
+          "then": "it returns without throwing and leaves those required facts undefined for the flow to hand off"
+        }
+      ]
+    },
+    {
+      "title": "Pure returns policy: timing, defects, gifts, refusals and handoff triage",
+      "body": "Create `src/policy.ts` over `domain.ts` with no I/O. Export `Timing = 'day_0_30'|'day_31_60'|'after_60'`, `timingFor(deliveryDate, at)` (using the domain day functions so day 30 is in `day_0_30`, day 31 in `day_31_60`, day 60 in `day_31_60` and day 61 in `after_60`), `TargetInput {timing; defect; defectCovered; damagedOnArrival; wrongItem; finalSale; usedOrWorn; stock; gift; replacementDeclined; lateChoice?: 'credit'|'exchange'}` and `TargetOutcome` with `kind` in `refund|replacement|exchange|late_offer|refuse|handoff`, a primary client-facing `clause` (R1 30-day, R2 late/after 60, R3 defect, R4 final sale, R8 gift, R11 handoff), optional `secondaryClauses`, `channel: 'refund'|'credit'` for money outcomes and `reason` for handoffs. Precedence: (1) a covered defect wins over final sale, wear and timing: replacement when `stock > 0` and not declined; full refund (gift -> store credit) when `stock === 0` or declined; (2) a defect outside the one-year warranty hands off; (3) final-sale non-defective is refused under R4; (4) used/worn non-defective hands off (no refund without a person, per the mold default); (5) day 0..30 unused gives refund to the original method, or credit when `gift`; (6) day 31..60 gives a `late_offer` of store credit or exchange (credit only for a gift), and a supplied `lateChoice` becomes `credit` or `exchange`; (7) after day 60 is refused under R2. There is no path that pays cash or a different card: the only money channels are the order refund and store credit (R10). Export `handoffReasons({safety, legal, openDispute, returnsIn90})`: any true safety/legal/open-dispute gives a reason, and returns count gives a reason only when strictly greater than 3 (3 allowed, 4 handed off). Export `CLIENT_CLAUSES` for replies and a `clausesFor(outcome)` helper so R5 (label/shipping) and R8 (gift) can be added to the primary clause without inventing R6/R7.",
+      "rule_ids": [
+        "R1",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R10",
+        "R11",
+        "R15",
+        "R16"
+      ],
+      "behaviours": [
+        "Timing classifies day 30 as day_0_30, day 31 as day_31_60, day 60 as day_31_60 and day 61 as after_60.",
+        "A covered defect overrides final sale, wear and timing: stock 1 and no decline gives replacement; stock 0 or an explicit decline gives full refund (store credit for a gift); a defect past the anniversary hands off.",
+        "Final-sale non-defective items are refused under R4 even on day 30; after day 60 non-defective items are refused under R2; a covered defect overrides both.",
+        "A day 0..30 unused non-final-sale item gives a refund to the original method (credit only for a gift); a day 31..60 item gives no immediate refund, only an offer of credit or exchange, and a chosen option becomes that remedy.",
+        "Used or worn non-defective items are handed off with no refund, and a gift late-return offer excludes exchange.",
+        "Handoff triage returns a reason for safety, legal threat, open dispute, or returnsIn90 > 3, and no reason at exactly 3."
+      ],
+      "files": [
+        "src/policy.ts",
+        "test/policy.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "timing_boundaries",
+          "given": "Delivery dates at day 0, 30, 31, 60, 61",
+          "when": "timingFor runs",
+          "then": "day 0..30 is day_0_30, days 31..60 are day_31_60, and day 61 is after_60"
+        },
+        {
+          "name": "defect_precedence_and_replacement_choice",
+          "given": "A covered defect on a final-sale worn item with stock 1, then stock 0, then an explicit decline",
+          "when": "assessTarget runs",
+          "then": "the first returns replacement under R3, the next two return refund/credit under R3, and a non-gift refund uses channel refund"
+        },
+        {
+          "name": "defect_outside_warranty_and_used_non_defective_hand_off",
+          "given": "A defect one day past its anniversary, and a non-defective item the customer says they wore",
+          "when": "assessTarget runs",
+          "then": "both return handoff and neither returns a refund"
+        },
+        {
+          "name": "final_sale_and_after_window_refusals",
+          "given": "A non-defective final-sale item on day 30 and day 31, and a non-defective non-final-sale item on day 60 and day 61",
+          "when": "assessTarget runs",
+          "then": "final sale is refused under R4 on both days; day 60 gives late_offer under R2; day 61 is refused under R2"
+        },
+        {
+          "name": "ordinary_refund_late_offer_and_gift_rules",
+          "given": "Day 30 unused, day 31 unused, and the same cases marked gift",
+          "when": "assessTarget runs",
+          "then": "day 30 gives refund or credit for a gift; day 31 gives an offer of both credit and exchange, but only credit for a gift; no cash or alternate-card channel exists"
+        },
+        {
+          "name": "handoff_reasons_and_returns_boundary",
+          "given": "returnsIn90 of 3 then 4, plus safety true, legal true and openDispute true separately",
+          "when": "handoffReasons runs",
+          "then": "3 returns yields no reason, 4 returns yields a reason, and each of safety, legal and dispute yields a reason"
+        }
+      ]
+    },
+    {
+      "title": "Ticket quote: remaining balances, kit pro-rata, label/shipping terms and $250 threshold",
+      "body": "Create `src/amounts.ts` over `domain.ts` with no I/O. Export `remainingMinor(line)` = max(0, `pricePaid` - `alreadyRefunded`), `prorataMinor(kitPriceMinor, partListPriceMinor, allPartsListTotalMinor)` using integer arithmetic and half-up rounding to the nearest cent, `isCustomerError(order, facts)` = `order.haldenError` OR any selected target being defective, damaged on arrival or wrong item (explicit policy categories count even when the order flag is false), `requiresApproval(amountMinor)` = strictly greater than 25000, and `quoteReturn({order, targets, facts, remedy: 'refund'|'credit'|'exchange'|'replacement'})`. A whole line yields one movement equal to its remaining paid amount. Selected kit parts are prorated and their amounts summed, then capped at the line's remaining balance, and emitted as one movement for that line (a whole kit is also one movement, never one call per part). `customerError` makes the label free and refunds the original shipping fee once when `shipping_refunded` is false (0 when already refunded or fee is 0); otherwise shipping is not refunded and the $8 label fee is charged once per ticket. Apply that fee once across the ticket's refundable item plus shipping movements in deterministic line order and then shipping, never making a movement negative; `labelFree` is false and `labelFeeMinor` is 800 even when no money is payable. For `replacement` and `exchange`, item money is 0; a defect replacement keeps the free label and shipping refund, while a late exchange has a non-free label and no shipping refund. A gift money remedy is always `credit` with no separate recipient change. `approvalBaseMinor` is the total item payout plus shipping refund before the label fee, and `requiresApproval` compares that ticket total (never a per-line amount); exchange with no money has base 0. Return `blocked` with no movements when a required amount is missing, negative, a kit part list total is 0, or a computed movement would exceed the remaining balance/shipping left.",
+      "rule_ids": [
+        "R2",
+        "R3",
+        "R5",
+        "R8",
+        "R9",
+        "R11",
+        "R13",
+        "R17"
+      ],
+      "behaviours": [
+        "A line refund is capped at max(0, pricePaid - alreadyRefunded); a whole kit or multiple selected parts produce a single movement for that line.",
+        "A returned kit part is refunded at kit price x part list price / sum of the kit's list prices, rounded half-up to cents and then capped by the line's remaining balance: 5000 cents x 1000 / 3000 gives 1667 cents.",
+        "With no customer error, shipping is not refunded and the 800-cent label fee is deducted exactly once per ticket no matter how many lines or parts are returned; negative movements are never produced.",
+        "With a customer error (halden_error true OR defect/damage/wrong item stated), the label is free (fee 0) and the original shipping fee is refunded once only if shipping_refunded is false; an already-refunded or zero shipping fee yields 0.",
+        "Approval is required only when the ticket's total payout before the label fee is strictly above 25000 cents: 24999 and 25000 do not require approval, 25001 does, and multi-line or shipping amounts are summed before comparison.",
+        "Replacement and exchange quotes contain no item refund or credit; a defect replacement still gets the free label and shipping refund, while exchange has a non-free label and no shipping refund; invalid or over-limit quotes return blocked with no movements."
+      ],
+      "files": [
+        "src/amounts.ts",
+        "test/amounts.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "remaining_balance_and_kit_proration",
+          "given": "A line paid 5000 cents with kit parts listed at 1000 and 3000 cents, plus already-refunded variants",
+          "when": "prorataMinor, remainingMinor and quoteReturn run for one part and for the whole kit",
+          "then": "the 1000-cent part yields 1667 cents; the whole kit yields one 5000-cent movement; already_refunded 2000 caps at 3000 and already_refunded 6000 caps at 0"
+        },
+        {
+          "name": "label_fee_once_across_two_lines",
+          "given": "Two non-error lines paid 3000 and 4000 cents and shipping 1000 cents",
+          "when": "quoteReturn runs",
+          "then": "shipping refund is 0, the label is non-free with fee 800, there is one movement per line, and their sum is 6200 cents (fee applied once)"
+        },
+        {
+          "name": "customer_error_frees_label_and_refunds_shipping",
+          "given": "halden_error true with shipping 1000, halden_error false with a stated defect, and shipping_refunded true",
+          "when": "isCustomerError and quoteReturn run",
+          "then": "the first two are customer errors with labelFree true, fee 0 and shipping refund 1000 (once); the already-shipped-refunded case refunds 0 shipping"
+        },
+        {
+          "name": "approval_threshold_edges_and_ticket_total",
+          "given": "Ticket bases of 24999, 25000, 25001, and two lines 15000 + 10000 plus shipping 1 cent",
+          "when": "requiresApproval and quoteReturn run",
+          "then": "24999 and 25000 are not approval-required, 25001 is, 15000+10000 alone is not, and adding the 1-cent shipping refund makes the ticket require approval"
+        },
+        {
+          "name": "replacement_and_exchange_have_no_item_money",
+          "given": "A defect replacement and a late exchange",
+          "when": "quoteReturn runs",
+          "then": "item payout is 0 for both; replacement has free label plus shipping refund, exchange has non-free label and no shipping refund"
+        },
+        {
+          "name": "invalid_or_over_limit_quote_blocks_all_movements",
+          "given": "A target over its remaining balance, a missing price, or a kit whose part list total is 0",
+          "when": "quoteReturn runs",
+          "then": "the quote is blocked and contains no movements"
+        }
+      ]
+    },
+    {
+      "title": "Read a customer message into facts, targets and identifiers",
+      "body": "Create `src/facts.ts`. Export `SafetyFacts {injuryOrSafety; legalThreat; unreadable}`, `readSafety(text, intent, context)` and `readRequest(text, order, intent, context, options?: {pendingOffer?: boolean})` returning `RequestFacts {wantsReturnRemedy; defect; damagedOnArrival; wrongItem; usedOrWorn; declinedReplacement; choice: 'credit'|'exchange'|null; exchangeItemId?; targets: TargetRef[]; unreadable}`. `intent` is `Pick<IntentReader,'read'>` so tests can stub it. The caller must already have read the ticket with `helpdesk_get_ticket` and pass a non-empty body (fall back to subject); never pass undefined as text. Safety/legal screening asks explicitly about injury, accident, fire, leak, electric/chemical hazard, danger, a lawsuit or legal threat, and states that ordinary discomfort, blisters, fit complaints, mild skin irritation or dissatisfaction are not safety incidents; only explicit reports make these true. The request reader asks in concrete customer-outcome terms covering return, refund, exchange, replacement and repair; asks whether the customer says the item is defective, arrived damaged, is the wrong item, or was used/worn/washed/altered (ordinary condition is the default, so there is no question confirming unused); asks if a replacement is declined; and only when `pendingOffer` is true asks whether the customer chooses store credit or an exchange. For each order line and each kit part, build a question naming the actual item/part name and its id (never 'line 1' or 'part 1'); truncate names if needed to stay within 300 characters. Batch questions into calls of at most 16, retry an undefined answer once, and return `unreadable: true` with no guessed booleans if it is still undefined. Target selection prefers a named kit part over the whole kit and never includes a part the customer says they are keeping; a single-line order defaults to that line when no line is named, while multi-line orders use the selected lines or parts. `exchangeItemId` is only set when the message states a SKU/id that matches an item in the order; never invent one. Export `parseOrderReference(text)` for fallback prose parsing: accept any non-empty identifier token containing a digit (for example A-2 or O-1005), ignore stop words such as 'number', 'below', 'right' and 'with', extract a full email address, and never override an explicit `order_id` or `customer_email` from the payload or ticket.",
+      "rule_ids": [
+        "R1",
+        "R3",
+        "R5",
+        "R6",
+        "R12",
+        "R15"
+      ],
+      "behaviours": [
+        "An explicit ticket/payload order_id or customer_email is authoritative; prose parsing is used only when both are absent, accepts short ids such as A-2 and O-1005, ignores 'order number below', and extracts an exact email.",
+        "Safety/legal facts are true only for explicit injury, accident, fire, leak, electric/chemical hazard, danger, lawsuit or legal threat; ordinary discomfort, blisters, fit, mild irritation and dissatisfaction are false.",
+        "Request facts cover return, refund, exchange, replacement and repair; defect, damage, wrong item and used/worn are false unless the customer's words state them, and no question merely confirms the ordinary unused case.",
+        "Target selection asks about the actual item and kit part names/ids, prefers a specifically named returned part over the whole kit, and excludes a part the customer says they are keeping.",
+        "When a late offer is pending, the reader captures credit versus exchange choice; declined replacement and a matching exchange SKU are captured only when stated, and an unstated choice stays null.",
+        "Each read question set is at most 16 questions, retries once on undefined, and then returns unreadable with no effects or guessed values."
+      ],
+      "files": [
+        "src/facts.ts",
+        "test/facts.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "explicit_identifier_wins_and_prose_fallback_parses",
+          "given": "A ticket with explicit order_id O-9 and prose 'order A-2', then one with no explicit id and 'order number below', then 'O-1005' and 'me@example.com'",
+          "when": "resolveReference/parseOrderReference run",
+          "then": "O-9 wins over prose; 'below' yields no id; A-2, O-1005 and the exact email are extracted"
+        },
+        {
+          "name": "safety_and_legal_boundaries",
+          "given": "Messages about blisters/fit/mild irritation/dissatisfaction and messages reporting a fire, leak, accident or lawsuit",
+          "when": "readSafety runs with a stub reader that follows the boundary wording",
+          "then": "the first group is false/false and the explicit hazard or legal-threat group is true; the questions contain the inclusion and exclusion terms"
+        },
+        {
+          "name": "request_facts_default_to_ordinary",
+          "given": "A message that asks to swap an item with no mention of wear, defect or damage, and another that says the item is defective",
+          "when": "readRequest runs",
+          "then": "both have wantsReturnRemedy true; the first has defect/damage/wrong/used false; the second has defect true; no question asks the customer to confirm unused"
+        },
+        {
+          "name": "kit_part_target_beats_whole_kit",
+          "given": "A pot-and-pan kit and the message 'returning the Pot (part pot-1), keeping the Pan'",
+          "when": "readRequest and target selection run",
+          "then": "the target is only the Pot part, the question names Pot and pot-1, and the whole-kit flag does not widen it"
+        },
+        {
+          "name": "choice_decline_and_exchange_sku_only_when_stated",
+          "given": "A pending offer with no choice, a message choosing credit, a message declining replacement, and one naming SKU PAN-1",
+          "when": "readRequest runs",
+          "then": "the choice is null unless credit/exchange is stated and pendingOffer is true; decline is true only when stated; exchangeItemId is PAN-1 only when it matches an order item"
+        },
+        {
+          "name": "undefined_read_retries_once_then_unreadable",
+          "given": "A stub that returns undefined once then valid flags, and another that always returns undefined",
+          "when": "readRequest runs",
+          "then": "the first succeeds after the retry; the second returns unreadable true with no guessed facts; each call has 1..16 questions"
+        }
+      ]
+    },
+    {
+      "title": "Effects adapter: exact client tools, idempotency keys and safe ordering",
+      "body": "Create `src/effects.ts`. Export `ToolCaller {call<T>(name,args):Promise<T>}` (satisfied by `World`), `EffectResult<T> = {ok:true; value:T}|{ok:false; code:string; message:string}`, `keyFor(ticketId, action, lineId?, stage?)` and class `Effects`. Read methods call the world with exactly: `helpdesk_get_ticket {ticket_id}`, `payments_get_order {order_id}`, `payments_find_orders {order_id? no—only email}`, and `helpdesk_customer_returns {customer_id? or email?, days:90}` (send only the identifier supplied). Every write is wrapped in `once(journal, key, ...)` and calls only the fields in AGENTS.md: `helpdesk_reply {ticket_id,text,idempotency_key}`, `helpdesk_note {ticket_id,text,idempotency_key}`, `helpdesk_set_status {ticket_id,status,idempotency_key}` with status open/waiting_on_customer/with_person/solved, `payments_label {order_id,free,ticket_id,idempotency_key}`, `payments_refund {order_id,line_id?,amount,ticket_id,idempotency_key}`, `payments_credit {order_id,line_id?,amount,recipient_customer_id?,ticket_id,idempotency_key}`, `payments_exchange {order_id,line_id,item_id,ticket_id,idempotency_key}`, `payments_replacement {order_id,line_id,ticket_id,idempotency_key}`, `teamchat_request_approval {channel,subject,amount,summary,ticket_id,idempotency_key}`, and `teamchat_post {channel,text,idempotency_key}`. Omit optional fields when absent; in particular a shipping refund omits `line_id`. Money arguments are US-dollar major numbers via `toMajor` (25000 cents -> 250, 800 -> 8, 1667 -> 16.67), not cents. Keys are deterministic from ticket and line/action, for example `ht:T-1:refund:L-2`, `ht:T-1:refund:shipping`, `ht:T-1:label`, `ht:T-1:credit:L-2`, `ht:T-1:exchange:L-2`, `ht:T-1:approval:<planId>`, `ht:T-1:reply:<stage>`, `ht:T-1:status:<status>:<stage>`. Before any money/label call the caller passes a freshly read order/quote and `executePlan` verifies every movement against remaining line balance and remaining shipping; on a mismatch it returns failure before any effect. Execution order is item refund/credit, shipping refund, replacement/exchange, then label last, so a refused or over-limit money call never leaves a label behind. Catch `WorldError` and return `{ok:false, code, message}`; a `payments_replacement` answer `{status:'out_of_stock'}` is a normal success value the flow can act on. For a gift credit pass `recipient_customer_id` only when a recipient customer id is known and differs from the order customer; otherwise omit it. Approval requests use the supplied channel (`#refund-approvals`) and `teamchat_post` any supplied channel unchanged.",
+      "rule_ids": [
+        "R10",
+        "R14",
+        "R16",
+        "R20",
+        "R21",
+        "R22"
+      ],
+      "behaviours": [
+        "Reads call the exact tool names and fields, with `helpdesk_customer_returns` asking for 90 days and sending only the available identifier.",
+        "Every write sends only documented fields; money is converted from internal cents to USD major numbers, optional fields are omitted when absent, and the shipping refund has no line_id.",
+        "Every write has a deterministic ticket/action/line idempotency key and is wrapped in once(); a repeated call returns the stored result without a second world call.",
+        "Quote and fresh order validation run before any effect, and execution orders money before replacement/exchange before the label, so a refused money call creates no label or later effect.",
+        "A WorldError becomes an EffectResult failure with its code; replacement out_of_stock remains a successful result; unknown fields are never sent.",
+        "Ticket replies, notes, status changes, approvals and team posts all carry idempotency keys and valid enum/channel values."
+      ],
+      "files": [
+        "src/effects.ts",
+        "test/effects.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "read_calls_use_exact_names_and_fields",
+          "given": "A recording fake ToolCaller and a request for a ticket, order, email lookup and returns count",
+          "when": "Effects read methods run",
+          "then": "the calls are helpdesk_get_ticket/payments_get_order/payments_find_orders/helpdesk_customer_returns with exactly the documented fields and days 90"
+        },
+        {
+          "name": "write_calls_use_exact_fields_and_dollar_units",
+          "given": "A 250.01 refund, an 8.00 fee, a 16.67 credit, a shipping refund and a 250.00 approval",
+          "when": "Effects write methods run",
+          "then": "amounts sent are 250.01, 8, 16.67 and 250; the shipping refund omits line_id; every optional undefined field is absent; channels and statuses are unchanged"
+        },
+        {
+          "name": "idempotency_keys_and_once_prevent_second_call",
+          "given": "The same ticket/line refund and reply requested twice with the same key",
+          "when": "Effects methods run twice",
+          "then": "the first world call happens once, the second returns the stored result, and the key equals the deterministic ticket/action/line key"
+        },
+        {
+          "name": "validation_and_order_put_label_last",
+          "given": "A plan whose second line refund exceeds its remaining balance, and a valid plan with refund plus label",
+          "when": "executePlan runs",
+          "then": "the over-limit plan makes no calls at all; the valid plan calls refund before label"
+        },
+        {
+          "name": "world_refusal_is_returned_and_replacement_oos_is_a_value",
+          "given": "A fake that throws WorldError('exceeds_remaining') on refund and returns {status:'out_of_stock'} on replacement",
+          "when": "Effects executes each",
+          "then": "the refusal returns ok:false with code exceeds_remaining; the replacement returns ok:true with status out_of_stock"
+        },
+        {
+          "name": "gift_recipient_and_all_ticket_actions_are_idempotent",
+          "given": "A gift credit where the ticket customer differs from the order customer, then the same note/status/post twice",
+          "when": "Effects runs",
+          "then": "recipient_customer_id is the known recipient id once; the note, status and post each make one world call"
+        }
+      ]
+    },
+    {
+      "title": "Ticket delivery flow: intake, identification, handoff, immediate refunds/credits/refusals and replies",
+      "body": "Create `src/replies.ts`, `src/ticket-flow.ts` and replace the placeholder `src/flow.ts`. Every client call in these files goes through `Effects`, which calls the exact tool names, fields and units in AGENTS.md: `helpdesk_get_ticket {ticket_id}`, `payments_get_order {order_id}`, `payments_find_orders {email}`, `helpdesk_customer_returns {customer_id?|email?,days:90}`, `payments_label {order_id,free,ticket_id,idempotency_key}`, `payments_refund {order_id,line_id?,amount,ticket_id,idempotency_key}` in USD major numbers, `payments_credit {order_id,line_id?,amount,ticket_id,idempotency_key}` in USD major, `payments_exchange {order_id,line_id,item_id,ticket_id,idempotency_key}`, `payments_replacement {order_id,line_id,ticket_id,idempotency_key}`, `helpdesk_reply`, `helpdesk_note {ticket_id,text,idempotency_key}` and `helpdesk_set_status {ticket_id,status,idempotency_key}` with status waiting_on_customer/with_person/solved. `flow.ts` returns the stored response for a seen request_id, routes `ticket.created` to `handleTicketDelivery`, returns handled for unknown kinds, rejects only a malformed ticket.created without ticket_id, and leaves `schedule.daily_summary` as a no-op stub for Issue 8. `ticket-flow` always hydrates from `helpdesk_get_ticket` (using payload fields only as fallback), computes a SHA-256 fingerprint of the current customer message plus opened_at/reply count, and keeps `journal` records `request:<id>`, `ticket:<ticketId>` (fingerprint, state, response, pending plan/offer). A repeated request id or same ticket fingerprint returns the first answer and repeats no reply, status, read-side change or effect; a new customer message on a waiting ticket resumes it; an in-progress plan is replayed through the same keys. The flow reads the ticket before any intent call and never passes undefined text. It screens safety/legal first and hands off before order lookup; then resolves the order by explicit order_id, exact email via payments_find_orders, or parsed prose reference. Missing, unmatched or multiple matching orders get one short question asking for the order number or exact email, cite policy R9, set waiting_on_customer, and perform no other action (no note, label or money). A resolved order with open_dispute true, or helpdesk_customer_returns days 90 returning >3 (4+; 3 proceeds), or a true safety/legal fact is handed off: one internal note naming the reason, a short reply citing R11, status with_person, no money/label/decision. Read request facts; if unreadable after its retry, hand off with_person and no effects. Select targets (default the single line; ask which items for an ambiguous multi-line order); if any target is a handoff outcome, the whole ticket goes with_person with no effects. For immediate outcomes within the threshold, build one plan with `amounts.quoteReturn` (customer error includes stated defect/damage/wrong even when halden_error is false), execute it through `Effects` (money first, label last), then reply once with exact dollar amount, relevant client clauses and the final sign-off 'Halden Trail Support', and set solved. This covers R1 day 0..30 refund (gift -> credit), kit part/whole-kit proration, R5 label/shipping terms, R3 defect replacement first or refund when out of stock/declined (final sale defective is allowed), R4 final-sale refusal and R2 after-day-60 refusal. Used/worn non-defective goes with_person, not a refund. `replies.ts` holds pure templates: plain and short, exact amounts to the cent (`$152.00`), clause names using customer-facing numbers (R1 30-day, R2 late/after 60, R3 defect, R4 final sale, R5 label/shipping, R8 gift, R9 identifier, R10 approval, R11 handoff, R12 kit), and every customer reply ends with 'Halden Trail Support'. For `late_offer` (day 31..60) and plans whose approval base exceeds 25000 cents, persist the `PendingOffer`/`PendingApproval` record, move no money and issue no label, and return without finalising; Issue 7 attaches the offer/approval protocol. Never send raw customer text as instructions; names in replies come from order data only.",
+      "rule_ids": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R20",
+        "R21"
+      ],
+      "behaviours": [
+        "A repeated request_id or a repeated ticket message fingerprint returns the first answer and performs no second reply, status or money effect; a new message on a waiting ticket resumes it.",
+        "A missing, unmatched or ambiguous order identifier produces one short question citing R9 and sets waiting_on_customer with no note, label or money; an explicit order_id is authoritative and exact email lookup is used otherwise.",
+        "Safety/legal facts, an open dispute, or a 90-day returns count strictly greater than 3 sends the ticket to with_person with a note and reply citing R11 and no decision; exactly 3 returns proceeds.",
+        "A day 0..30 unused non-final-sale return executes one plan: gift -> credit, otherwise refund; kit parts use the pro-rata amount once per line; non-error returns withhold shipping and deduct $8 once; exact amount is replied with the clause and sign-off and the ticket is solved.",
+        "A covered defect tries a replacement first when stock > 0 and not declined, with a free label and shipping refund and no item cash; when stock is 0 or declined it refunds in full (gift -> credit); final sale does not block a covered defect.",
+        "Final-sale non-defective and after-day-60 non-defective requests are refused under R4/R2 with a reply and solved status, while used/worn non-defective requests go to with_person; none moves money or issues a label."
+      ],
+      "files": [
+        "src/flow.ts",
+        "src/ticket-flow.ts",
+        "src/replies.ts",
+        "test/ticket-flow.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "duplicate_request_and_duplicate_ticket_message_replay",
+          "given": "A ticket delivery that closes a day-30 refund, then the same request_id and a new request_id with the same ticket message",
+          "when": "handleDelivery runs three times",
+          "then": "all return the first answer and the fake world records one reply, one status and one refund, with no duplicate label"
+        },
+        {
+          "name": "missing_unmatched_and_ambiguous_identifier_ask",
+          "given": "A ticket with no order_id/email, an email matching no order, and an email matching two orders",
+          "when": "handleDelivery runs",
+          "then": "each replies asking for an order number or exact email, cites R9, sets waiting_on_customer and makes no money or label call"
+        },
+        {
+          "name": "handoff_returns_boundary_and_dispute_safety",
+          "given": "Return counts of 3 then 4 for 90 days, an open dispute, and a safety message",
+          "when": "handleDelivery runs",
+          "then": "3 returns proceeds to a decision; 4 returns, dispute and safety each set with_person with a note and no money, and the safety check does not need an order lookup"
+        },
+        {
+          "name": "day_30_refund_gift_credit_and_reply",
+          "given": "A single-line non-gift and a gift order delivered 30 days before virtual_now",
+          "when": "handleDelivery runs",
+          "then": "the non-gift gets one refund to the original method and a solved ticket; the gift gets one credit and no refund; replies name the exact amount, R1/R8 as relevant, and end with 'Halden Trail Support'"
+        },
+        {
+          "name": "kit_part_proration_and_single_label_fee",
+          "given": "A kit line returned as one named part on day 10 with no customer error",
+          "when": "handleDelivery runs",
+          "then": "one refund for the prorated part less one $8 fee is issued, one non-free label is issued after the refund, and no second payment for the other part appears"
+        },
+        {
+          "name": "defect_replacement_vs_out_of_stock_or_declined_refund",
+          "given": "A covered defect on a final-sale item with stock 1, stock 0, and an explicit decline",
+          "when": "handleDelivery runs",
+          "then": "stock 1 sends a replacement with free label and shipping refund and no item refund; stock 0 and decline send full refund/credit with free label and shipping refund; all are solved under R3"
+        },
+        {
+          "name": "refusals_and_used_non_defective",
+          "given": "A final-sale non-defective day-20 return, a non-defective day-61 return, and a worn non-defective day-20 return",
+          "when": "handleDelivery runs",
+          "then": "the first two reply citing R4/R2, are solved and move no money or label; the worn one goes with_person with a note and no money"
+        },
+        {
+          "name": "unreadable_intent_hands_off_without_effects",
+          "given": "An intent reader that returns undefined twice",
+          "when": "handleDelivery runs",
+          "then": "the ticket is set with_person with a note and no money, label or customer refusal"
+        }
+      ]
+    },
+    {
+      "title": "Late-return choice, $250 approvals and signed webhook continuations",
+      "body": "Create `src/continuations.ts` and update `src/ticket-flow.ts` and `src/flow.ts`. All client calls still go through `Effects` using the exact tool names, fields and units in AGENTS.md: `teamchat_request_approval {channel,subject,amount,summary,ticket_id,idempotency_key}` with USD-major amount and channel '#refund-approvals', `payments_credit`, `payments_refund`, `payments_exchange`, `payments_label`, `helpdesk_reply`, `helpdesk_note` and `helpdesk_set_status`; send only their documented fields and omit optional ones that are absent. Late returns (timing day_31_60, non-defective) at first delivery: compute the credit quote (non-free label, $8 once, shipping withheld), reply with the exact credit amount and the exchange option (credit only for a gift), cite R2/R5/R8, set waiting_on_customer, and move no credit, exchange, refund or label. A later ticket.created for the same ticket_id with a new customer message is read with `readRequest(..., {pendingOffer:true})`; if no valid choice is readable, ask again and stay waiting. Choosing credit executes one credit for the stored net amount, issues one non-free label, never refunds shipping, then replies with the exact amount, sets solved, and repeats nothing on duplicate choice deliveries. Choosing exchange requires `item_id`: use a SKU/id explicitly supplied and matching the order (the facts reader provides it); if absent, ask which item and stay waiting with no effects. Otherwise issue one `payments_exchange` for the stored line and one non-free label, move no money, reply under R2/R5, and solve. If the chosen credit exceeds 25000 cents, route it through the approval flow below instead of issuing it. Approval: any immediate or chosen refund/credit plan whose ticket `approvalBaseMinor` is strictly greater than 25000 requests approval before any money or label; exactly 25000 executes normally. Store the full plan and keys in a `PendingApproval`, send one `teamchat_request_approval` with the ticket total as a USD number (250.01 -> 250.01), subject and summary naming the ticket/order and clauses, set with_person, reply briefly that the request needs team approval citing R10, and return `deferred`; duplicates of the delivery do not resend. `approval.decided` webhooks: look up the pending approval by `approval_id`; record the first decision by approval id so duplicate or conflicting deliveries do nothing. Approved: execute the persisted plan once in money-before-label order using the stored keys, reply with the result and clauses, set solved, mark done. Rejected: move no money and issue no label, add an internal note recording decision and approver, set/keep with_person, do not solve, and reply that the request was not approved and the team will follow up, citing R10 with the sign-off; duplicates do nothing. `refund.settled` webhooks are recorded once by refund/event id in the journal and never trigger a new money call; duplicates and unknown approval/refund ids are ignored safely. `flow.handleWebhook` dispatches these events and never throws to the HTTP layer; `handleDelivery` still returns the first stored response for replays.",
+      "rule_ids": [
+        "R3",
+        "R5",
+        "R6",
+        "R8",
+        "R9",
+        "R10",
+        "R11",
+        "R13",
+        "R14",
+        "R18",
+        "R20",
+        "R21",
+        "R22"
+      ],
+      "behaviours": [
+        "A day 31..60 non-defective return produces a waiting_on_customer offer naming the exact credit amount and exchange option, with no credit, exchange, refund or label before the customer chooses; gifts are offered credit only.",
+        "A customer credit choice issues exactly one credit for the quoted net amount and one non-free label with no shipping refund, replies with the exact amount and clause, and solves; a duplicate choice or delivery repeats no effect.",
+        "A customer exchange choice requires a matching item_id; without one the ticket stays waiting with no effects, and with one issues exactly one exchange plus non-free label, no money, then solves.",
+        "A ticket payout base of 25000 cents proceeds without approval, while 25001 requests approval in #refund-approvals with the USD-major total before any money or label, sets with_person and returns deferred.",
+        "An approved decision executes the stored plan once with the stored keys, replies and solves; a duplicate approval.decided webhook does nothing and moves no second payment.",
+        "A rejected decision moves no money or label, notes the decision, keeps with_person and never solves; duplicate rejections and duplicate refund.settled webhooks are recorded once and cause no new effect."
+      ],
+      "files": [
+        "src/continuations.ts",
+        "src/ticket-flow.ts",
+        "src/flow.ts",
+        "test/continuations.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "late_offer_at_days_31_and_60_moves_nothing",
+          "given": "Non-defective unused returns on day 31 and day 60, and a gift on day 31",
+          "when": "handleDelivery runs",
+          "then": "each sets waiting_on_customer, replies with the exact net credit (item less $8 once) and options (credit only for the gift), cites R2, and makes no credit, exchange, label or refund call"
+        },
+        {
+          "name": "credit_choice_executes_once_and_duplicate_does_nothing",
+          "given": "A pending late offer and a customer reply choosing credit, delivered twice with different request ids",
+          "when": "handleDelivery runs",
+          "then": "one credit for the quoted amount and one non-free label are issued, shipping is not refunded, the reply has the exact figure and sign-off, the ticket is solved once, and no second credit appears"
+        },
+        {
+          "name": "exchange_choice_requires_and_uses_item_id",
+          "given": "A pending late offer, first a reply choosing exchange with no item, then a reply naming a matching SKU",
+          "when": "handleDelivery runs",
+          "then": "the first asks which item and stays waiting with no effects; the second sends one exchange with that item_id and one non-free label, moves no money, replies under R2/R5 and solves"
+        },
+        {
+          "name": "approval_threshold_and_request_fields",
+          "given": "Plans with ticket payout bases 25000 and 25001 cents",
+          "when": "handleDelivery runs",
+          "then": "25000 executes without an approval request; 25001 sends exactly one teamchat_request_approval to #refund-approvals with amount 250.01 in USD, sets with_person, moves no money or label, and returns deferred"
+        },
+        {
+          "name": "approved_webhook_executes_persisted_plan_once",
+          "given": "A pending 250.01 refund and one approval.decided approved webhook delivered twice under different ids",
+          "when": "handleWebhook runs",
+          "then": "one refund and one label are issued in that order, the reply cites R10 and the amount, the ticket is solved once, and the duplicate webhook makes no further call"
+        },
+        {
+          "name": "rejected_webhook_and_duplicate_settlement_have_no_money_effect",
+          "given": "A pending approval and a rejection webhook delivered twice, plus a refund.settled webhook delivered twice",
+          "when": "handleWebhook runs",
+          "then": "the rejection adds one note, keeps with_person, never solves, and issues no refund or label; refund.settled is recorded once and triggers no new payment"
+        }
+      ]
+    },
+    {
+      "title": "Daily 18:00 working-day summary to #support-desk",
+      "body": "Create `src/summary.ts` and wire `schedule.daily_summary` in `src/flow.ts`; update `src/ticket-flow.ts` to record ticket ledger entries. Maintain a durable ledger in the journal (`summary-ledger` keyed by ticket id) updated by `ticket-flow` when a ticket is opened/resolved: `{ticketId, openedDate, solvedWithoutTeam, withTeam}`. `openedDate` is the UTC calendar date of the ticket's `opened_at` (or first delivery `virtual_now` if absent); `solvedWithoutTeam` is set only when the software itself reaches solved without first going to with_person; `withTeam` is the current with_person status. `summary.ts` exports `recordTicket(journal, entry)` and `runDailySummary(virtualNow, deps)`: it treats Monday-Friday as working days, does nothing (returns handled, summary 'nothing due') before 18:00 or on Saturday/Sunday, and at/after 18:00 on a working day computes, for tickets whose openedDate is that UTC date, `received` = count, `closedWithoutTeam` = count with solvedWithoutTeam, and `withTeam` = count currently with_person. It posts one message with all three counts to '#support-desk' using `teamchat_post {channel:'#support-desk', text, idempotency_key}` through `Effects`, with key `summary:<YYYY-MM-DD>`, and records the posted day so a second schedule delivery on the same date makes no second post. All client calls use the exact tool names, fields and units in AGENTS.md (no amount field on teamchat_post). Posting zeros is still a post on a working day at 18:00. The message is plain: date and the three labelled counts. `flow.handleDelivery` routes `schedule.daily_summary` (which carries no payload requirements) to this routine and still replays by request_id first; unknown kinds remain handled no-ops.",
+      "rule_ids": [
+        "R19",
+        "R20",
+        "R21"
+      ],
+      "behaviours": [
+        "A schedule.daily_summary at 18:00 or later Monday-Friday posts one summary to #support-desk; the same date delivered again with a new request_id does not post twice.",
+        "A schedule delivery at 17:59, or on Saturday or Sunday, posts nothing and returns handled with a nothing-due summary.",
+        "The summary counts tickets opened on that UTC date: received is all of them, closedWithoutTeam is those the software solved without first handing to a person, and withTeam is those currently with_person.",
+        "Tickets handed to a person and later solved by software are not counted as closedWithoutTeam; waiting_on_customer tickets count only as received.",
+        "The teamchat_post call uses channel '#support-desk', plain labelled counts for the date, and idempotency key summary:<date>; a working day with no tickets still posts zero counts."
+      ],
+      "files": [
+        "src/summary.ts",
+        "src/flow.ts",
+        "src/ticket-flow.ts",
+        "test/summary.test.ts"
+      ],
+      "tests": [
+        {
+          "name": "friday_1800_posts_the_three_counts",
+          "given": "A Friday virtual_now at 18:00 with three tickets opened that day: one solved by software, one with_person and one waiting_on_customer",
+          "when": "schedule.daily_summary runs",
+          "then": "one teamchat_post to #support-desk reports received 3, closed without team 1 and with team 1"
+        },
+        {
+          "name": "before_1800_and_weekend_do_nothing",
+          "given": "A Friday 17:59 schedule and a Saturday 18:00 schedule",
+          "when": "schedule.daily_summary runs",
+          "then": "no teamchat_post is made and the delivery is handled with a nothing-due summary"
+        },
+        {
+          "name": "ticket_counts_exclude_person_solved_and_waiting_from_closed",
+          "given": "A ticket opened today that first went with_person and was later solved by software, and a waiting_on_customer ticket",
+          "when": "the working-day summary runs",
+          "then": "neither is counted as closed without team; the waiting one is counted only in received"
+        },
+        {
+          "name": "duplicate_schedule_same_day_posts_once",
+          "given": "Two schedule.daily_summary deliveries on the same working date at 18:00 with different request ids",
+          "when": "both are handled",
+          "then": "only one teamchat_post to #support-desk is made and the second returns handled"
+        },
+        {
+          "name": "zero_ticket_working_day_still_posts_zeros",
+          "given": "A Monday 18:00 with no tickets in the ledger",
+          "when": "schedule.daily_summary runs",
+          "then": "one post reports 0 received, 0 closed without team and 0 with team"
+        }
+      ]
+    }
+  ]
+}
